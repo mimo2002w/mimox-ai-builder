@@ -1,5 +1,9 @@
 import { listProjectFiles, readProjectFile } from "./project-files";
 import { subscribeAgentEvents } from "./agent-bus";
+import { projectMirrorDir } from "./workspace-fs";
+import * as fs from "fs";
+import * as path from "path";
+import { parseProjectIndex as diskParseProjectIndex, summarizeProjectIndex as diskSummarizeProjectIndex, findRelevantFiles as diskFindRelevantFiles } from "./project-index-diskwalk";
 import {
   MAX_INDEXED_FILE_BYTES,
   buildFileEntry,
@@ -249,4 +253,34 @@ export async function readIndexedFileExcerpt(projectId: string, filePath: string
   const content = file.content ?? "";
   if (centerLine) return excerptAround(content, centerLine, radius, 4000);
   return excerptAround(content, 1, radius, 4000);
+}
+
+/**
+ * Additional code-understanding layer: walks the on-disk project mirror
+ * (outside the app directory) and extracts symbols/imports/exports/framework
+ * via regex-based parsing. Complements the DB-backed index above; all
+ * existing exports remain unchanged.
+ */
+export async function diskWalkProject(projectId: string) {
+  const dir = projectMirrorDir(projectId);
+  let exists = false;
+  try { fs.statSync(dir); exists = true; } catch { exists = false; }
+  if (!exists) {
+    return { fileCount: 0, indexedCount: 0, symbols: [], imports: [], exports: [], entryPoints: [], framework: { name: "unknown", entrypoints: [], apis: [], hasBuildScript: false, hasDevScript: false, hasTestScript: false, dependencies: [], devDependencies: [] }, dependencyGraph: new Map<string, string[]>(), ignorePatterns: [] };
+  }
+  return diskParseProjectIndex(dir);
+}
+
+export { diskParseProjectIndex, diskSummarizeProjectIndex, diskFindRelevantFiles };
+
+function readdirRecursive(dir: string): string[] {
+  const out: string[] = [];
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...readdirRecursive(full));
+    else out.push(full);
+  }
+  return out;
 }

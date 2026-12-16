@@ -8,6 +8,7 @@ import { publishActivity } from "@/lib/agent-bus";
 import { ensureWatching, stopWatching } from "@/lib/fs-watcher";
 import { syncWorkspaceToProject, workspaceDir } from "@/lib/kilo-workspace";
 import { killProcessTree, startKiloServer } from "@/lib/kilo-runtime";
+import { auditLog } from "@/lib/audit";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
@@ -54,6 +55,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             send({ type: "error", message: "Prompt is required" });
             return;
           }
+
+          // Usage counter: log every agent run in the event log.
+          void auditLog({ userId, action: "agent.run", entityType: "project", entityId: resolvedParams.id, metadata: { prompt: rawPrompt, conversationId } });
 
           // Conversation: explicit id, else latest for user+project, else new.
           try {
@@ -280,6 +284,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                         ? (rawOut.length > 4000 ? `${rawOut.slice(0, 2000)}\n…\n${rawOut.slice(-2000)}` : rawOut)
                         : undefined;
                       send({ type: "tool", callID, name: part.tool, target: targetOf(part.state.input), status, path: rel, sessionId: session.id, durationMs, output, todos });
+                      // Usage counter: log each tool execution in the event log.
+                      void auditLog({ userId, action: "agent.tool", entityType: "tool", entityId: callID || "", metadata: { projectId: resolvedParams.id, tool: part.tool, target: targetOf(part.state.input), status, durationMs } });
                       publishActivity(resolvedParams.id, {
                         type: activityTypeOf(toolName),
                         title: targetOf(part.state.input),

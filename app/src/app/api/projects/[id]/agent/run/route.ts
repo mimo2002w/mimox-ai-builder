@@ -38,6 +38,15 @@ async function execTool(projectId: string, userId: string, name: string, args: a
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // Legacy agent engine (kilo-code compatible tool loop). Disabled by default
+  // in favor of the unified /api/projects/[id]/kilo/run engine. Re-enable only
+  // with MIMOX_LEGACY_AGENT_RUN_ENABLED=true (documented fallback).
+  if (String(process.env.MIMOX_LEGACY_AGENT_RUN_ENABLED || "").toLowerCase() !== "true") {
+    return NextResponse.json(
+      { ok: false, error: "Legacy agent/run is disabled. Use /api/projects/[id]/kilo/run (set MIMOX_LEGACY_AGENT_RUN_ENABLED=true to re-enable as a documented fallback)." },
+      { status: 410 },
+    );
+  }
   const resolvedParams = await params;
 
   const user = await getCurrentUser();

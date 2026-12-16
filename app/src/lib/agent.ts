@@ -6,6 +6,7 @@ import { listProjectFiles, readProjectFile, upsertProjectFile, deleteProjectFile
 import { syncDbToDisk, syncDiskToDb } from "./workspace-fs";
 import { syncProjectToWorkspace } from "./kilo-workspace";
 import { kiloShellEnv, spawnDetached, killTrackedProcess, subscribeProcessOutput, getTrackedProcess } from "./kilo-runtime";
+import { isSandboxEnabled, runInSandbox } from "./sandbox-exec";
 import { ensureWatching, mirrorFileToWorkspace, stopWatching } from "./fs-watcher";
 import {
   getProjectIndex,
@@ -48,7 +49,7 @@ interface GatewayRunState {
 
 const CHECK_SCRIPT_PREFERENCE = ["test", "typecheck", "lint", "build"];
 const CHECK_SCRIPT_ALLOWLIST = new Set(["test", "typecheck", "lint", "build", "check"]);
-const MAX_REPAIR_ROUNDS = 2;
+const MAX_REPAIR_ROUNDS = Number(process.env.MIMOX_VERIFY_REPAIR_ROUNDS || "2");
 
 export class AgentUnavailableError extends Error {}
 
@@ -344,6 +345,14 @@ function runShellCapture(
   signal?: AbortSignal
 ): Promise<{ code: number; tail: string; timedOut: boolean }> {
   return new Promise((resolve) => {
+    // Sandbox mode: run verification inside the project's Docker container,
+    // never on the platform host. When Docker is unavailable the outcome is
+    // a hard failure with a clear obstacle message (see DEPLOYMENT.md).
+    if (isSandboxEnabled()) {
+      const out = runInSandbox(command, args, cwd, timeoutMs);
+      resolve(out);
+      return;
+    }
     const procId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let out = "";
     let settled = false;
