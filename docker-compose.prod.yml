@@ -1,0 +1,125 @@
+# docker-compose.prod.yml - MIMOX BUILDER AI Production Stack
+# All secrets are supplied as environment variables only (via .env at the
+# project root or the platform environment). No secrets are hardcoded here.
+# The app container exposes port 3200; PostgreSQL/Redis/MinIO are NOT
+# exposed on the host. The deprecated top-level `version` is omitted.
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: mimox-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - mimox_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mimox-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: mimox-redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - mimox_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mimox-network
+
+  mimox-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mimox-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATA_STORE: "postgres"
+      DATABASE_URL: ${DATABASE_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      NEXTAUTH_URL: ${NEXTAUTH_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ACCESS_EXPIRY: ${JWT_ACCESS_EXPIRY}
+      JWT_REFRESH_EXPIRY: ${JWT_REFRESH_EXPIRY}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
+      STORAGE_BUCKET: ${STORAGE_BUCKET}
+      STORAGE_REGION: ${STORAGE_REGION}
+      REDIS_URL: ${REDIS_URL}
+      KILO_CODE_API_URL: ${KILO_CODE_API_URL}
+      KILO_CODE_API_KEY: ${KILO_CODE_API_KEY}
+      DOCKER_HOST: ${DOCKER_HOST}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE}
+      NEXT_PUBLIC_ENABLE_WS: ${NEXT_PUBLIC_ENABLE_WS}
+      NEXT_PUBLIC_ENABLE_TERMINAL: ${NEXT_PUBLIC_ENABLE_TERMINAL}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI}
+      # Production terminal runs inside the project Sandbox Docker; local host
+      # terminal is disabled in production. Documented in DEPLOYMENT.md.
+      MIMOX_TERMINAL_LOCAL: ${MIMOX_TERMINAL_LOCAL}
+      PORT: "3200"
+      HOSTNAME: "0.0.0.0"
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./mimox-workspaces:/mimox-workspaces
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - mimox-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3200/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # Resource limits for the application container.
+    cpus: "2"
+    mem_limit: 2g
+    pids_limit: 200
+
+  # Optional: MinIO for S3-compatible object storage (not exposed on host).
+  minio:
+    image: minio/minio:latest
+    container_name: mimox-minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - mimox_minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mimox-network
+
+volumes:
+  mimox_postgres_data:
+  mimox_redis_data:
+  mimox_minio_data:
+
+networks:
+  mimox-network:
+    driver: bridge

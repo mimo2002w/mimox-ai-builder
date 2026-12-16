@@ -1,0 +1,16 @@
+export function getKiloConfig() {
+  const apiKey = process.env.KILO_CODE_API_KEY || process.env.OPENAI_API_KEY || process.env.KILO_API_KEY;
+  return {
+    hasApiKey: !!apiKey,
+    baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+    model: process.env.OPENAI_MODEL || null,
+    kiloBinary: "kilo",
+  };
+}
+
+export function validateKiloConfig() {
+  const cfg = getKiloConfig();
+  const missing: string[] = [];
+  if (!cfg.hasApiKey) missing.push("KILO_CODE_API_KEY or OPENAI_API_KEY or KILO_API_KEY");
+  return { ok: missing.length === 0, missing };
+}

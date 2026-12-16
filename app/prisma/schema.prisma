@@ -1,0 +1,361 @@
+// Prisma Schema — MIMOX BUILDER AI
+// Multi-tenant, secure, production-ready
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProjectStatus {
+  IDLE
+  BUILDING
+  RUNNING
+  ERROR
+  DEPLOYED
+  ARCHIVED
+}
+
+enum AIActivityType {
+  ANALYZING
+  READING_FILES
+  CREATING_FILES
+  EDITING_CODE
+  INSTALLING_PACKAGES
+  RUNNING_COMMANDS
+  TESTING_PROJECT
+  DETECTING_ERRORS
+  FIXING_ISSUES
+  COMPLETED
+  FAILED
+}
+
+enum AIActivityStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum TerminalStatus {
+  IDLE
+  RUNNING
+  CLOSED
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  passwordHash  String
+  image         String?
+  role          String    @default("USER") // USER | ADMIN
+  tokenVersion  Int       @default(0) // bumped to revoke all sessions
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  projects       Project[] @relation("ProjectOwner")
+  workspaces     Workspace[] @relation("WorkspaceOwner")
+  members        ProjectMember[]
+  aiActivities   AIActivity[]
+  terminalSessions TerminalSession[]
+  auditLogs      AuditLog[]
+  workspaceMembers WorkspaceMember[]
+  modifiedFiles  ProjectFile[]
+  sentProjectInvites ProjectInvite[] @relation("InviteSender")
+  acceptedProjectInvites ProjectInvite[]
+  conversations  Conversation[]
+  kiloSessions   KiloSession[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionToken])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  ownerId     String
+  owner       User     @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members     WorkspaceMember[]
+  projects    Project[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([slug])
+}
+
+model WorkspaceMember {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  userId       String
+  role         String   @default("MEMBER") // OWNER | ADMIN | MEMBER | VIEWER
+  joinedAt     DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId])
+  @@index([userId])
+}
+
+model Project {
+  id            String         @id @default(cuid())
+  name          String
+  slug          String
+  description   String?
+  status        ProjectStatus  @default(IDLE)
+  isPublic      Boolean        @default(false)
+  ownerId       String
+  owner         User           @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  workspaceId   String?
+  workspace     Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  members       ProjectMember[]
+  files         ProjectFile[]
+  aiActivities  AIActivity[]
+  conversations Conversation[]
+  kiloSessions  KiloSession[]
+  terminalSessions TerminalSession[]
+  projectInvites   ProjectInvite[]
+  previewUrl    String?
+  lastOpenedAt  DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([ownerId])
+  @@index([workspaceId])
+  @@index([slug])
+  @@index([status])
+}
+
+model ProjectMember {
+  id           String   @id @default(cuid())
+  projectId    String
+  userId       String
+  role         String   @default("MEMBER") // OWNER | ADMIN | MEMBER | VIEWER
+  joinedAt     DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@index([userId])
+}
+
+model ProjectFile {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  path       String   // e.g. src/components/Button.tsx
+  name       String   // e.g. Button.tsx
+  content    String?  @db.Text
+  language   String?  // e.g. typescript, javascript, css
+  size       Int      @default(0)
+  isDirectory Boolean  @default(false)
+  parentId   String?
+  parent     ProjectFile? @relation("FileChildren", fields: [parentId], references: [id])
+  children   ProjectFile[] @relation("FileChildren")
+  lastModifiedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  modifiedById String?
+  modifiedBy   User?    @relation(fields: [modifiedById], references: [id])
+
+  @@index([projectId])
+  @@index([parentId])
+  @@unique([projectId, path])
+}
+
+model AIActivity {
+  id          String            @id @default(cuid())
+  projectId   String
+  project     Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?             @relation(fields: [userId], references: [id])
+  type        AIActivityType
+  status      AIActivityStatus  @default(PENDING)
+  title       String
+  description String?
+  payload     Json?             // structured event data
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime          @default(now())
+
+  @@index([projectId])
+  @@index([userId])
+  @@index([type])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model TerminalSession {
+  id          String         @id @default(cuid())
+  projectId   String
+  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User           @relation(fields: [userId], references: [id])
+  status      TerminalStatus @default(IDLE)
+  shell       String         @default("bash")
+  workingDir  String         @default("/")
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  lastActivity DateTime      @default(now())
+
+  @@index([projectId])
+  @@index([userId])
+  @@index([status])
+}
+
+model ProjectInvite {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  email       String
+  role        String   @default("MEMBER")
+  token       String   @unique
+  status      InviteStatus @default(PENDING)
+  invitedById String
+  invitedBy   User     @relation("InviteSender", fields: [invitedById], references: [id])
+  acceptedById String?
+  acceptedBy  User?    @relation(fields: [acceptedById], references: [id])
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([projectId])
+  @@index([token])
+  @@index([email])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String   // e.g. "project.create", "file.edit"
+  entityType String?
+  entityId  String?
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model Setting {
+  id   String @id @default(cuid())
+  key  String @unique
+  value String? @db.Text
+  updatedAt DateTime @updatedAt
+}
+
+model Conversation {
+  id        String    @id @default(cuid())
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String    @default("New conversation")
+  messages  ChatMessage[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([projectId])
+  @@index([userId])
+}
+
+model ChatMessage {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String       // user | assistant | system
+  content        String       @db.Text
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId])
+  @@index([createdAt])
+}
+
+model KiloSession {
+  id                String   @id @default(cuid())
+  userId            String
+  projectId         String
+  providerSessionId String?
+  status            String   @default("CREATED")
+  title             String?
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project           Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages          KiloSessionMessage[]
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  lastActivityAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([projectId])
+}
+
+model KiloSessionMessage {
+  id            String   @id @default(cuid())
+  kiloSessionId String
+  role          String
+  content       String
+  kiloSession   KiloSession @relation(fields: [kiloSessionId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@index([kiloSessionId])
+}

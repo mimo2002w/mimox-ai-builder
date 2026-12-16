@@ -1,0 +1,15 @@
+node_modules/
+app/node_modules/
+app/.next/
+app/.env
+env*
+mimox-workspaces/
+*.md
+Dockerfile
+docker-compose*.yml
+.next/
+out/
+build/
+dist/
+.turbo/
+coverage/
