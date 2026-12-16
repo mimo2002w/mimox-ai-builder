@@ -20,7 +20,10 @@ function safeJoin(base: string, rel: string) {
 }
 
 export function workspaceDir(projectId: string, userId: string) {
-  return path.join(MIMOX_ROOT, userId, projectId);
+  // Single official mirror location outside the app directory:
+  // <root>/mimox-workspaces/.mimox_workspaces/<projectId>/
+  // (userId is retained in the signature for call-site compatibility.)
+  return path.join(MIMOX_ROOT, ".mimox_workspaces", projectId);
 }
 
 export async function syncProjectToWorkspace(projectId: string, userId: string) {

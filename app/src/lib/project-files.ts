@@ -1,6 +1,11 @@
 import { prisma } from "./prisma";
 import { publishFileChange } from "./agent-bus";
 import { buildFileChangeDiff } from "./diff";
+import { promises as fs } from "fs";
+import * as path from "path";
+import * as crypto from "crypto";
+import { projectMirrorDir } from "./workspace-fs";
+import { initProjectGit, commitProjectGit } from "./git-project";
 
 // Shared file operations used by the files API, template seeding, the agent
 // tool loop and disk mirroring. All access is scoped by projectId; callers
@@ -20,6 +25,10 @@ export interface FileRecord {
   size: number | null;
   isDirectory: boolean;
   parentId: string | null;
+  language?: string;
+  mimeType?: string;
+  isBinary?: boolean;
+  version?: number;
 }
 
 const MAX_INLINE_CONTENT = 512 * 1024;
@@ -40,11 +49,20 @@ export async function listProjectFiles(projectId: string): Promise<FileRecord[]>
 }
 
 export async function readProjectFile(projectId: string, filePath: string): Promise<FileRecord | null> {
+  const cleanPath = filePath.replace(/^\/+/, "").split("/").filter((p) => p && p !== "." && p !== "..").join("/");
   const file = await (prisma as any).projectFile.findFirst({
-    where: { projectId, path: filePath },
+    where: { projectId, path: cleanPath },
   });
   if (!file || (file as FileRecord).isDirectory) return null;
-  return file as FileRecord;
+  const record = file as FileRecord;
+  // Binary files are not stored in the DB: read them from the on-disk mirror.
+  if (record.content === null && record.isBinary) {
+    const disk = await readFileFromDisk(projectId, cleanPath, true);
+    if (disk) {
+      return { ...record, content: disk.content, size: disk.meta?.size ?? record.size, language: disk.meta?.mime ?? record.language };
+    }
+  }
+  return record;
 }
 
 async function ensureParentDirs(projectId: string, dirPath: string) {
@@ -66,11 +84,88 @@ async function ensureParentDirs(projectId: string, dirPath: string) {
   return currentParent;
 }
 
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+  ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+  ".pdf": "application/pdf", ".zip": "application/zip", ".tar": "application/x-tar",
+  ".gz": "application/gzip", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav",
+  ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2",
+  ".bin": "application/octet-stream", ".exe": "application/x-msdownload",
+  ".doc": "application/msword", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
+function mimeForPath(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  return MIME_BY_EXT[ext] || "application/octet-stream";
+}
+
+function isBinaryContent(content: string): boolean {
+  return content.includes("\0");
+}
+
+function sidecarPath(projectId: string, relPath: string): string {
+  return path.join(projectMirrorDir(projectId), `${relPath}.meta.json`);
+}
+
+async function writeFileToDisk(projectId: string, relPath: string, content: string, isBinary: boolean): Promise<void> {
+  const dir = projectMirrorDir(projectId);
+  const target = path.join(dir, ...relPath.split("/"));
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  if (isBinary) {
+    await fs.writeFile(target, content, "latin1");
+  } else {
+    const existing = await fs.readFile(target, "utf-8").catch(() => null);
+    if (existing === content) return;
+    await fs.writeFile(target, content, "utf-8").catch(() => {});
+  }
+  const hash = crypto.createHash("sha256").update(content, "latin1").digest("hex");
+  const meta = { mime: mimeForPath(relPath), size: Buffer.byteLength(content, "utf-8"), hash, isBinary, updatedAt: new Date().toISOString() };
+  await fs.writeFile(sidecarPath(projectId, relPath), JSON.stringify(meta), "utf-8").catch(() => {});
+}
+
+async function readFileFromDisk(projectId: string, relPath: string, isBinary: boolean): Promise<{ content: string | null; meta: any } | null> {
+  const dir = projectMirrorDir(projectId);
+  const target = path.join(dir, ...relPath.split("/"));
+  let content: string | null = null;
+  try {
+    content = isBinary ? await fs.readFile(target, "latin1") : await fs.readFile(target, "utf-8");
+  } catch {
+    return null;
+  }
+  let meta: any = null;
+  try { meta = JSON.parse(await fs.readFile(sidecarPath(projectId, relPath), "utf-8")); } catch {}
+  return { content, meta };
+}
+
+// Quotas (per project): max file count and max total size. Defaults are
+// generous; production operators should tighten them via env vars.
+const QUOTA_MAX_FILES = Number(process.env.MIMOX_QUOTA_MAX_FILES_PER_PROJECT || "10000");
+const QUOTA_MAX_SIZE = Number(process.env.MIMOX_QUOTA_MAX_SIZE_BYTES_PER_PROJECT || "1073741824"); // 1 GiB
+
+async function enforceQuota(projectId: string, addedSize: number): Promise<void> {
+  const files = await listProjectFiles(projectId);
+  let totalSize = 0;
+  for (const f of files) totalSize += Number(f.size ?? 0);
+  if (files.length >= QUOTA_MAX_FILES) {
+    throw new Error(`Project file quota exceeded: maximum ${QUOTA_MAX_FILES} files per project.`);
+  }
+  if (totalSize + addedSize > QUOTA_MAX_SIZE) {
+    throw new Error(`Project storage quota exceeded: maximum ${QUOTA_MAX_SIZE} bytes per project.`);
+  }
+}
+
+export interface UpsertFileOptions {
+  // Optimistic locking: the version the caller believes is current. If set and
+  // it does not match the stored version, the write is rejected.
+  expectedVersion?: number;
+}
+
 export async function upsertProjectFile(
   projectId: string,
   userId: string,
   filePath: string,
-  content: string
+  content: string,
+  opts: UpsertFileOptions = {}
 ): Promise<FileRecord> {
   const cleanPath = filePath.replace(/^\/+/, "").split("/").filter((p) => p && p !== "." && p !== "..").join("/");
   if (!cleanPath) throw new Error("Invalid file path");
@@ -81,11 +176,36 @@ export async function upsertProjectFile(
     where: { projectId, path: cleanPath },
   });
   const oldContent: string | null = existing && !existing.isDirectory ? (existing.content ?? null) : null;
+  const oldVersion: number = existing ? Number(existing.version ?? 1) : 0;
+
+  if (existing && opts.expectedVersion !== undefined && oldVersion !== opts.expectedVersion) {
+    throw new Error(`File version conflict: expected ${opts.expectedVersion}, current ${oldVersion}.`);
+  }
+
+  const isBinary = isBinaryContent(content);
+  const addedSize = Buffer.byteLength(content, "utf-8");
+
+  // Quota check applies to brand-new files; overwrites replace content.
+  if (!existing) await enforceQuota(projectId, addedSize);
+
+  await writeFileToDisk(projectId, cleanPath, content, isBinary);
+
+  const nextVersion = oldVersion + 1;
+  const data: any = {
+    content: isBinary ? null : content,
+    size: addedSize,
+    version: nextVersion,
+    isBinary,
+    mimeType: mimeForPath(cleanPath),
+    language: mimeForPath(cleanPath),
+    modifiedById: userId,
+    lastModifiedAt: new Date(),
+  };
   let record: FileRecord;
   if (existing) {
     record = (await (prisma as any).projectFile.update({
       where: { id: existing.id },
-      data: { content, size: content.length, modifiedById: userId },
+      data,
     })) as FileRecord;
   } else {
     record = (await (prisma as any).projectFile.create({
@@ -93,10 +213,8 @@ export async function upsertProjectFile(
         projectId,
         path: cleanPath,
         name: cleanPath.split("/").pop() || cleanPath,
-        content,
-        size: content.length,
         parentId,
-        modifiedById: userId,
+        ...data,
       },
     })) as FileRecord;
   }
@@ -105,10 +223,15 @@ export async function upsertProjectFile(
   publishFileChange(projectId, {
     path: cleanPath,
     action: existing ? "updated" : "created",
-    content: inlineContent(content),
+    content: inlineContent(isBinary ? null : content),
     origin: "agent",
     diff,
   });
+
+  // Auto-commit the project mirror to its per-project Git history.
+  initProjectGit(projectId);
+  commitProjectGit(projectId, `mimox: ${existing ? "updated" : "created"} ${cleanPath}`);
+
   return record;
 }
 
@@ -116,7 +239,12 @@ export async function deleteProjectFile(projectId: string, filePath: string): Pr
   const file = await readProjectFile(projectId, filePath);
   if (!file) return false;
   await (prisma as any).projectFile.delete({ where: { id: file.id } });
+  try { await fs.rm(path.join(projectMirrorDir(projectId), ...filePath.split("/")), { force: true }); } catch {}
+  try { await fs.rm(sidecarPath(projectId, filePath), { force: true }); } catch {}
   publishFileChange(projectId, { path: file.path, action: "deleted", origin: "agent" });
+
+  initProjectGit(projectId);
+  commitProjectGit(projectId, `mimox: deleted ${file.path}`);
   return true;
 }
 
@@ -136,7 +264,7 @@ export async function renameProjectFile(
   if (clash) throw new Error("Target path already exists");
   const updated = (await (prisma as any).projectFile.update({
     where: { id: file.id },
-    data: { path: newPath, name: newPath.split("/").pop() || newPath, modifiedById: userId },
+    data: { path: newPath, name: newPath.split("/").pop() || newPath, modifiedById: userId, version: Number(file.version ?? 1) + 1 },
   })) as FileRecord;
   publishFileChange(projectId, {
     path: newPath,
@@ -145,5 +273,8 @@ export async function renameProjectFile(
     content: inlineContent(updated.content ?? null),
     origin: "user",
   });
+
+  initProjectGit(projectId);
+  commitProjectGit(projectId, `mimox: renamed ${oldPath} -> ${newPath}`);
   return updated;
 }

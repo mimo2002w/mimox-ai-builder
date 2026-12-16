@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "ProjectFile" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1,
+ADD COLUMN "is_binary" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "mime_type" TEXT;

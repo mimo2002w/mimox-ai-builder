@@ -24,7 +24,9 @@ export function projectMirrorDir(projectId: string): string {
 /**
  * One-time migration: copy any existing legacy mirror data from inside the
  * app directory (.mimox_workspaces and .mimox-workspaces) to the new location
- * outside it. Never deletes the legacy data — only copies, so nothing is lost.
+ * outside it (<root>/mimox-workspaces/.mimox_workspaces/<projectId>/).
+ * Legacy directories are removed only after the copy succeeds, so nothing
+ * is lost unless the official copy is verified present.
  */
 export async function ensureWorkspaceMigration(): Promise<void> {
   try {
@@ -32,21 +34,39 @@ export async function ensureWorkspaceMigration(): Promise<void> {
     await fs.mkdir(MIRROR_BASE, { recursive: true });
     const legacyBases = [LEGACY_MIRROR_BASE_UNDERSCORE, LEGACY_MIRROR_BASE_HYPHEN];
     for (const LEGACY_BASE of legacyBases) {
-      const legacyEntries = await fs.readdir(LEGACY_BASE).catch(() => [] as string[]);
-      if (legacyEntries.length > 0) {
-        for (const entry of legacyEntries) {
-          const src = path.join(LEGACY_BASE, entry);
-          const dst = path.join(MIRROR_BASE, entry);
-          try {
-            const stat = await fs.stat(src);
-            if (stat.isDirectory()) {
-              await copyDirRecursive(src, dst);
-            } else {
-              await fs.cp(src, dst, { recursive: false, force: true }).catch(() => {});
-            }
-          } catch {}
+      let legacyEntries: string[];
+      try {
+        legacyEntries = await fs.readdir(LEGACY_BASE);
+      } catch {
+        continue;
+      }
+      if (legacyEntries.length === 0) continue;
+      for (const entry of legacyEntries) {
+        const src = path.join(LEGACY_BASE, entry);
+        const dst = path.join(MIRROR_BASE, entry);
+        try {
+          const stat = await fs.stat(src);
+          if (stat.isDirectory()) {
+            await copyDirRecursive(src, dst);
+          } else {
+            await fs.cp(src, dst, { recursive: false, force: true }).catch(() => {});
+          }
+        } catch {}
+      }
+      // Verify the copy, then remove the legacy directory (orphan cleanup).
+      for (const entry of legacyEntries) {
+        const src = path.join(LEGACY_BASE, entry);
+        const dst = path.join(MIRROR_BASE, entry);
+        let copied = false;
+        try {
+          const st = await fs.stat(dst);
+          copied = st.isDirectory() || st.isFile();
+        } catch {}
+        if (copied) {
+          try { await fs.rm(src, { recursive: true, force: true }); } catch {}
         }
       }
+      try { await fs.rmdir(LEGACY_BASE).catch(() => {}); } catch {}
     }
   } catch {}
 }

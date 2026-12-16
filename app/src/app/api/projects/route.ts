@@ -6,6 +6,7 @@ import { seedProjectTemplate } from "@/lib/templates";
 import { logger } from "@/lib/logger";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { auditLog } from "@/lib/audit";
+import { initProjectGit } from "@/lib/git-project";
 
 export async function GET() {
   return handleAuth(async (user) => {
@@ -51,6 +52,8 @@ export async function POST(req: Request) {
         workspace: { select: { id: true, name: true, slug: true } },
       },
     });
+
+    initProjectGit(project.id);
 
     // Seed the chosen starter template as real project files.
     let seededFiles = 0;

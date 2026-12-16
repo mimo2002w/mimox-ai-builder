@@ -204,7 +204,10 @@ model ProjectFile {
   name       String   // e.g. Button.tsx
   content    String?  @db.Text
   language   String?  // e.g. typescript, javascript, css
+  mimeType   String?  // e.g. image/png, application/pdf (binary files)
   size       Int      @default(0)
+  version    Int      @default(1) // optimistic-locking counter, bumped on every save
+  isBinary   Boolean  @default(false)
   isDirectory Boolean  @default(false)
   parentId   String?
   parent     ProjectFile? @relation("FileChildren", fields: [parentId], references: [id])
