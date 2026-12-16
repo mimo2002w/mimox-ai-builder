@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { success, error } from "@/lib/response";
 import { resetPasswordSchema } from "@/lib/validate";
 import { hashPassword, clearAuthCookies } from "@/lib/auth-crypto";
-import { checkRateLimit, clientIp, rateLimitHeaders } from "@/lib/rate-limit";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -14,10 +14,11 @@ const LIMIT = 10;
 
 export async function POST(req: NextRequest) {
   const key = `reset:${clientIp(req)}`;
-  if (!checkRateLimit(key, LIMIT, WINDOW_MS)) {
+  const rl = await rateLimit(key, LIMIT, WINDOW_MS);
+  if (!rl.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many requests. Please try again later." },
-      { status: 429, headers: rateLimitHeaders(key, LIMIT, WINDOW_MS) }
+      { status: 429, headers: rl.headers },
     );
   }
 

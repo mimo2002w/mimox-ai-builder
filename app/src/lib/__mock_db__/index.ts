@@ -495,6 +495,33 @@ const mockTx = {
       return items.length;
     },
   },
+  auditLog: {
+    create: (args: any) => {
+      const entry = { id: cuid(), createdAt: new Date(), ...args.data };
+      store.auditLogs.push(entry);
+      saveStore(store);
+      return entry;
+    },
+    findMany: (args: any) => {
+      let items = [...store.auditLogs];
+      if (args?.where) items = items.filter((l: any) => Object.entries(args.where).every(([k, v]: any) => l[k] === v));
+      if (args?.orderBy) {
+        const [field, dir] = Object.entries(args.orderBy)[0] as any;
+        items.sort((a: any, b: any) => {
+          const av = a[field], bv = b[field];
+          return dir === "asc" ? (av < bv ? -1 : 1) : av > bv ? -1 : 1;
+        });
+      }
+      if (args?.skip) items = items.slice(args.skip);
+      if (args?.take) items = items.slice(0, args.take);
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    count: (args: any) => {
+      let items = [...store.auditLogs];
+      if (args?.where) items = items.filter((l: any) => Object.entries(args.where).every(([k, v]: any) => l[k] === v));
+      return items.length;
+    },
+  },
 };
 
 export const prisma = {
@@ -509,6 +536,7 @@ export const prisma = {
   verificationToken: mockTx.verificationToken,
   conversation: mockTx.conversation,
   chatMessage: mockTx.chatMessage,
+  auditLog: mockTx.auditLog,
   $disconnect: async () => {},
   $connect: async () => {},
   $transaction: async (fn: any) => fn(mockTx),

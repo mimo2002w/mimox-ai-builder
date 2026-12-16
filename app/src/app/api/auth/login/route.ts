@@ -3,14 +3,15 @@ import { loginSchema } from "@/lib/validate";
 import { comparePassword, signAccessToken, signRefreshToken, setAuthCookies } from "@/lib/auth-crypto";
 import { prisma } from "@/lib/prisma";
 import { error, success } from "@/lib/response";
-import { checkRateLimit, clientIp, rateLimitHeaders } from "@/lib/rate-limit";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
   const rlKey = `login:${clientIp(req)}`;
-  if (!checkRateLimit(rlKey, 15, 60 * 1000)) {
+  const rl = await rateLimit(rlKey, 15, 60 * 1000);
+  if (!rl.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many sign-in attempts. Please wait a minute and retry." },
-      { status: 429, headers: rateLimitHeaders(rlKey, 15, 60 * 1000) }
+      { status: 429, headers: rl.headers },
     );
   }
   try {

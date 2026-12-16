@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { assertCsrfOrigin } from "./lib/csrf";
 
 // HS256 JWT helpers implemented on WebCrypto so verification/signing work in
 // the proxy (middleware) runtime, where `jsonwebtoken` is unavailable.
@@ -9,7 +10,9 @@ import type { NextRequest } from "next/server";
 const ACCESS_TTL_SECONDS = 15 * 60;
 
 function jwtSecret(): string {
-  return process.env.JWT_SECRET || "mimox-dev-secret-change-in-production";
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error("JWT_SECRET is not set");
+  return secret;
 }
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -146,8 +149,27 @@ function withRefreshedCookie(req: NextRequest, refreshedToken: string | null): N
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const method = req.method;
 
-  if (pathname.startsWith("/api/auth/") || pathname === "/api/health") {
+  if (pathname === "/api/health") {
+    return NextResponse.next();
+  }
+
+  // CSRF: cookie-*dependent* mutating API requests must carry a matching Origin.
+  // Session-creation endpoints (login/register) are exempt — they establish the
+  // cookie session rather than rely on an existing one.
+  const isAuthSessionCreate = pathname.startsWith("/api/auth/login") || pathname.startsWith("/api/auth/register");
+  if (pathname.startsWith("/api/") && /^(POST|PUT|PATCH|DELETE)$/.test(method ?? "") && !isAuthSessionCreate) {
+    const csrf = assertCsrfOrigin(req);
+    if (!csrf.ok) {
+      return NextResponse.json(
+        { ok: false, error: "CSRF check failed: " + (csrf.reason ?? "rejected") },
+        { status: 403 },
+      );
+    }
+  }
+
+  if (pathname.startsWith("/api/auth/")) {
     return NextResponse.next();
   }
 

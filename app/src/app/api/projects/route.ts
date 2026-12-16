@@ -4,6 +4,8 @@ import { createProjectSchema } from "@/lib/validate";
 import { success, error } from "@/lib/response";
 import { seedProjectTemplate } from "@/lib/templates";
 import { logger } from "@/lib/logger";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { auditLog } from "@/lib/audit";
 
 export async function GET() {
   return handleAuth(async (user) => {
@@ -22,6 +24,10 @@ export async function GET() {
 
 export async function POST(req: Request) {
   return handleAuth(async (user) => {
+    const rl = await rateLimit(`projects:create:${user.id}`, 30, 60 * 1000);
+    if (!rl.allowed) {
+      return error("Too many project creation requests. Please wait and retry.", 429);
+    }
     const body = await req.json();
     const parsed = createProjectSchema.safeParse(body);
     if (!parsed.success) {
@@ -53,6 +59,8 @@ export async function POST(req: Request) {
     } catch (e) {
       logger.error("template_seed_failed", { projectId: project.id, error: e instanceof Error ? e.message : "unknown" });
     }
+
+    await auditLog({ userId: user.id, action: "project.create", entityType: "project", entityId: project.id, metadata: { name, slug } });
 
     return success({ project, seededFiles, template: template || "html" }, 201);
   });

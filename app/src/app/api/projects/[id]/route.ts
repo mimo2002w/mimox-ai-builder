@@ -3,6 +3,8 @@ import { handleAuth } from "@/lib/response";
 import { prisma } from "@/lib/prisma";
 import { updateProjectSchema } from "@/lib/validate";
 import { success, error } from "@/lib/response";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { auditLog } from "@/lib/audit";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
@@ -29,6 +31,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   return handleAuth(async (user) => {
+    const rl = await rateLimit(`projects:update:${user.id}`, 60, 60 * 1000);
+    if (!rl.allowed) {
+      return error("Too many project update requests. Please wait and retry.", 429);
+    }
     const body = await req.json();
     const parsed = updateProjectSchema.safeParse(body);
     if (!parsed.success) {
@@ -40,6 +46,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       data: parsed.data,
     });
 
+    await auditLog({ userId: user.id, action: "project.update", entityType: "project", entityId: resolvedParams.id, metadata: parsed.data });
+
     return success({ project });
   });
 }
@@ -47,9 +55,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   return handleAuth(async (user) => {
+    const rl = await rateLimit(`projects:delete:${user.id}`, 10, 60 * 1000);
+    if (!rl.allowed) {
+      return error("Too many project deletion requests. Please wait and retry.", 429);
+    }
     await prisma.project.delete({
       where: { id: resolvedParams.id, ownerId: user.id },
     });
+
+    await auditLog({ userId: user.id, action: "project.delete", entityType: "project", entityId: resolvedParams.id });
+
     return success({ message: "Project deleted" });
   });
 }

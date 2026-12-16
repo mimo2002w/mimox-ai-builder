@@ -5,6 +5,8 @@ import { fileSchema } from "@/lib/validate";
 import { success, error } from "@/lib/response";
 import { upsertProjectFile } from "@/lib/project-files";
 import { mirrorFileToWorkspace } from "@/lib/fs-watcher";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { auditLog } from "@/lib/audit";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
@@ -92,6 +94,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   return handleAuth(async (user) => {
+    const rl = await rateLimit(`files:write:${user.id}`, 120, 60 * 1000);
+    if (!rl.allowed) {
+      return error("Too many file write requests. Please wait and retry.", 429);
+    }
     const body = await req.json();
     const parsed = fileSchema.safeParse(body);
     if (!parsed.success) {
@@ -123,6 +129,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           isDirectory: true,
         },
       });
+
+      await auditLog({ userId: user.id, action: "file.create", entityType: "projectFile", entityId: file.id, metadata: { projectId: resolvedParams.id, path: filePath, isDirectory: true } });
+
       return success({ file }, 201);
     }
 
@@ -130,6 +139,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // FILE_CHANGED event to connected editors/explorer/preview.
     const file = await upsertProjectFile(resolvedParams.id, user.id, filePath, content ?? "");
     await mirrorFileToWorkspace(resolvedParams.id, user.id, file.path, content ?? "");
+
+    await auditLog({ userId: user.id, action: "file.edit", entityType: "projectFile", entityId: file.id, metadata: { projectId: resolvedParams.id, path: filePath } });
+
     return success({ file }, 201);
   });
 }
