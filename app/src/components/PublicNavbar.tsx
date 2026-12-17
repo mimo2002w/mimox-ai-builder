@@ -39,26 +39,26 @@ export default function PublicNavbar() {
     <nav
       className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
         scrolled
-          ? "bg-[#0B0B0D]/90 backdrop-blur-xl border-b border-[#232328] shadow-[0_12px_40px_-16px_rgba(0,0,0,0.8)]"
-          : "bg-[#0B0B0D]/70 backdrop-blur-md border-b border-[#232328]/50"
+          ? "bg-[#0B0B0D]/85 backdrop-blur-2xl border-b border-white/[0.08] shadow-[0_16px_48px_-16px_rgba(0,0,0,0.9)]"
+          : "bg-[#0B0B0D]/55 backdrop-blur-xl border-b border-white/[0.05]"
       }`}
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <Link href="/" className="flex items-center gap-2.5 shrink-0 group" aria-label="MIMOX BUILDER AI home">
-          <span className="transition-transform duration-300 group-hover:scale-105">
-            <Logo size={30} variant="mark" />
+          <span className="transition-transform duration-300 group-hover:scale-105 group-hover:rotate-1">
+            <Logo size={32} variant="mark" />
           </span>
-          <span className="text-[17px] font-bold tracking-tight hidden sm:inline">
+          <span className="text-[17px] font-extrabold tracking-tight hidden sm:inline">
             MIMOX <span className="text-gradient-accent">BUILDER AI</span>
           </span>
         </Link>
 
-        <div className="hidden lg:flex items-center gap-1">
+        <div className="hidden lg:flex items-center gap-1 rounded-full border border-white/[0.07] bg-[#141417]/70 px-1.5 py-1 backdrop-blur-md">
           {NAV_ITEMS.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className="px-4 py-2 rounded-lg text-sm font-medium text-[#A1A1AA] hover:text-white hover:bg-[#141417] transition-colors"
+              className="relative px-4 py-1.5 rounded-full text-[13.5px] font-medium text-[#A1A1AA] transition-all duration-200 hover:text-white hover:bg-white/[0.07]"
             >
               {item.label}
             </Link>
@@ -70,24 +70,24 @@ export default function PublicNavbar() {
             <>
               <span className="hidden xl:block text-sm text-[#8A8A94] max-w-[160px] truncate">{user.email}</span>
               <Link href="/dashboard" aria-label="Open dashboard">
-                <UserAvatar user={user} size="sm" className="ring-2 ring-[#FF0000]/40" />
+                <UserAvatar user={user} size="sm" className="ring-2 ring-[#FF0000]/40 transition-transform hover:scale-105" />
               </Link>
-              <Link href="/dashboard" className="btn btn-primary btn-sm px-4 py-2.5 flex items-center gap-2">
+              <Link href="/dashboard" className="btn btn-primary btn-sm px-4 py-2.5 flex items-center gap-2 rounded-full shadow-[0_6px_20px_-6px_rgba(255,0,0,0.6)] hover:scale-[1.02] transition-transform">
                 Open Dashboard <ArrowRight className="w-4 h-4" />
               </Link>
             </>
           ) : (
             <>
-              <Link href="/login" className="btn btn-ghost btn-sm px-4 py-2.5">
+              <Link href="/login" className="px-3.5 py-2 rounded-full text-sm font-medium text-[#A1A1AA] hover:text-white hover:bg-white/[0.06] transition-all">
                 Sign In
               </Link>
               <a
                 href="/api/auth/google"
-                className="btn btn-outline btn-sm px-4 py-2.5 flex items-center gap-2"
+                className="px-4 py-2 rounded-full border border-white/[0.1] bg-[#141417]/70 text-sm font-medium text-[#E0E0E5] hover:border-[#FF0000]/50 hover:bg-[#141417] hover:text-white transition-all flex items-center gap-2"
               >
                 <GoogleIcon className="w-4 h-4" /> Sign in with Google
               </a>
-              <Link href="/register" className="btn btn-primary btn-sm px-5 py-2.5 flex items-center gap-2">
+              <Link href="/register" className="px-5 py-2 rounded-full bg-gradient-to-r from-[#FF0000] to-[#FF2A33] text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(255,0,0,0.65)] hover:brightness-110 hover:scale-[1.02] transition-all flex items-center gap-1.5">
                 Get Started <ArrowRight className="w-4 h-4" />
               </Link>
             </>

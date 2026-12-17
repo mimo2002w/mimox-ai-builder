@@ -722,38 +722,51 @@ export default function Home() {
         </section>
 
         {/* ---------- Pricing ---------- */}
-        <section id="pricing" className="relative px-4 sm:px-8 py-24 sm:py-32 bg-[#141417]/50 border-y border-[#232328]/50">
-          <div className="max-w-6xl mx-auto">
+        <section id="pricing" className="relative px-4 sm:px-8 py-24 sm:py-32 bg-[#141417]/40 border-y border-[#232328]/60 overflow-hidden">
+          <div className="max-w-6xl mx-auto relative">
             <Reveal>
               <div className="section-header">
+                <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#FF0000]/10 border border-[#FF0000]/25 text-[#FF5555] text-[11px] font-semibold uppercase tracking-widest mb-4">
+                  Pricing
+                </span>
                 <h2>Simple, transparent pricing</h2>
                 <p>Choose the plan that fits your development needs.</p>
               </div>
             </Reveal>
-            <div className="grid md:grid-cols-3 gap-6 items-stretch">
+            <div className="grid md:grid-cols-3 gap-6 items-stretch mt-4">
               {pricing.map((plan, i) => (
                 <Reveal key={plan.name} index={i} className="h-full">
                   <div
-                    className={`card-modern relative p-8 h-full flex flex-col ${
-                      plan.popular ? "border-[#FF0000] shadow-[0_0_50px_-15px_rgba(255,0,0,0.35)]" : ""
+                    className={`group relative rounded-[22px] p-8 h-full flex flex-col transition-all duration-300 hover:-translate-y-1.5 ${
+                      plan.popular
+                        ? "bg-gradient-to-b from-[#1A1416] to-[#0B0B0D] border-2 border-[#FF0000] shadow-[0_24px_70px_-20px_rgba(255,0,0,0.4)]"
+                        : "bg-[#0B0B0D]/90 border border-[#232328] hover:border-[#FF0000]/45 hover:shadow-[0_20px_60px_-25px_rgba(255,0,0,0.25)]"
                     }`}
                   >
                     {plan.popular && (
-                      <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 bg-[#FF0000] text-white text-[11px] font-bold rounded-full uppercase tracking-wider whitespace-nowrap">
+                      <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-4 py-1 bg-gradient-to-r from-[#FF0000] to-[#FF3333] text-white text-[11px] font-bold rounded-full uppercase tracking-wider whitespace-nowrap shadow-[0_6px_20px_-4px_rgba(255,0,0,0.7)]">
                         Most Popular
                       </div>
                     )}
-                    <h3 className="text-lg font-bold">{plan.name}</h3>
-                    <div className="mt-4 mb-1.5">
-                      <span className="text-4xl font-extrabold text-gradient">{plan.price}</span>
-                      <span className="text-[#8A8A94] text-sm">/mo</span>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-lg font-bold text-white">{plan.name}</h3>
+                      {plan.popular && <Sparkles className="w-4 h-4 text-[#FF0000]" />}
+                    </div>
+                    <div className="mt-5 mb-2 flex items-baseline gap-1">
+                      <span className="text-5xl font-extrabold tracking-tight text-gradient">{plan.price}</span>
+                      <span className="text-[#8A8A94] text-sm font-medium">/month</span>
                     </div>
                     <p className="text-sm text-[#8A8A94] mb-7">{plan.desc}</p>
-                    <ul className="space-y-3 mb-9 flex-1">
+                    <div className="h-px w-full bg-white/[0.06] mb-6" />
+                    <ul className="space-y-3.5 mb-9 flex-1">
                       {plan.features.map((f) => (
                         <li key={f} className="flex items-center gap-3 text-sm text-[#E0E0E5]">
-                          <span className="w-5 h-5 rounded-full bg-[#FF0000]/12 border border-[#FF0000]/25 flex items-center justify-center shrink-0">
-                            <Check className="w-3 h-3 text-[#FF0000]" />
+                          <span className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${
+                            plan.popular
+                              ? "bg-[#FF0000]/20 border border-[#FF0000]/40"
+                              : "bg-white/[0.05] border border-white/[0.1]"
+                          }`}>
+                            <Check className={`w-3 h-3 ${plan.popular ? "text-[#FF5555]" : "text-[#FF0000]"}`} />
                           </span>
                           {f}
                         </li>
@@ -761,13 +774,14 @@ export default function Home() {
                     </ul>
                     <Link
                       href="/register"
-                      className={`w-full py-3.5 rounded-lg font-semibold text-sm inline-flex items-center justify-center gap-2 transition-all ${
+                      className={`w-full py-3.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-2 transition-all duration-200 ${
                         plan.popular
-                          ? "bg-gradient-to-r from-[#FF0000] to-[#FF3333] text-white hover:brightness-110 shadow-[0_10px_30px_-10px_rgba(255,0,0,0.5)]"
-                          : "bg-[#141417] border border-[#232328] text-white hover:border-[#FF0000]/50"
+                          ? "bg-gradient-to-r from-[#FF0000] to-[#FF3333] text-white hover:brightness-110 shadow-[0_10px_30px_-8px_rgba(255,0,0,0.6)]"
+                          : "bg-[#141417] border border-[#232328] text-white hover:border-[#FF0000]/60 hover:bg-[#FF0000]/10"
                       }`}
                     >
                       {plan.popular ? "Get Started Pro" : `Choose ${plan.name}`}
+                      <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
                     </Link>
                   </div>
                 </Reveal>
