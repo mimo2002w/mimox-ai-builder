@@ -1,8 +1,8 @@
 export function getKiloConfig() {
-  const apiKey = process.env.KILO_CODE_API_KEY || process.env.OPENAI_API_KEY || process.env.KILO_API_KEY;
+  const apiKey = process.env.KILO_CODE_API_KEY || process.env.KILO_API_KEY || process.env.OPENAI_API_KEY;
   return {
     hasApiKey: !!apiKey,
-    baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+    baseUrl: process.env.KILO_GATEWAY_URL || process.env.OPENAI_BASE_URL || "https://api.kilo.ai/api/gateway",
     model: process.env.MIMOX_AGENT_MODEL || process.env.OPENAI_MODEL || "kilo-auto/free",
     kiloBinary: "kilo",
     defaultModel: "kilo-auto/free",
