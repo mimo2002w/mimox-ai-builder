@@ -72,7 +72,9 @@ export function gatewayApiKey(): string {
 }
 
 export function gatewayModelCandidates(override?: string): string[] {
-  if (override) return [override];
+  if (override && override.trim()) {
+    return [override.trim(), ...FREE_MODELS.filter((m) => m !== override.trim())];
+  }
   return FREE_MODELS;
 }
 
@@ -296,7 +298,7 @@ async function gatewayChat(models: string[], messages: any[], externalSignal?: A
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), 40_000);
+    const timer = setTimeout(() => controller.abort(), 60_000);
     try {
       const res = await fetch(`${gatewayBaseUrl()}/chat/completions`, {
         method: "POST",
