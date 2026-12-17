@@ -46,6 +46,6 @@ services:
       - key: NEXT_PUBLIC_ENABLE_TERMINAL
         value: "true"
       - key: KILO_API_KEY
-        sync: false
+        value: ""
       - key: KILO_CODE_API_KEY
-        sync: false
+        value: ""
