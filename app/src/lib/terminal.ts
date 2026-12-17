@@ -240,7 +240,7 @@ export async function createTerminalSession(
       shell: process.platform === "win32" ? "cmd" : "bash",
       cols,
       rows,
-      status: "idle",
+      status: "IDLE" as unknown as TerminalStatus,
       isActive: true,
     },
   });
@@ -268,6 +268,23 @@ export async function listTerminalSessions(projectId: string, userId: string): P
   return sessions.map(mapDbSessionToTerminal);
 }
 
+function toDbTerminalStatus(status?: TerminalStatus): string | undefined {
+  if (!status) return undefined;
+  const s = String(status).toUpperCase();
+  if (s === "RUNNING") return "RUNNING";
+  if (s === "IDLE") return "IDLE";
+  return "CLOSED";
+}
+
+function fromDbTerminalStatus(status: unknown): TerminalStatus {
+  const s = String(status || "idle").toLowerCase();
+  if (s === "closed") return "exited";
+  if (s === "running" || s === "idle" || s === "exited" || s === "killed" || s === "error" || s === "disconnected") {
+    return s;
+  }
+  return "idle";
+}
+
 export async function updateTerminalSession(
   id: string,
   userId: string,
@@ -276,10 +293,13 @@ export async function updateTerminalSession(
   const session = await prisma.terminalSession.findFirst({ where: { id, userId } });
   if (!session) return null;
 
+  const { status, ...rest } = data;
+  const dbStatus = toDbTerminalStatus(status);
   const updated = await prisma.terminalSession.update({
     where: { id },
     data: {
-      ...data,
+      ...rest,
+      ...(dbStatus ? { status: dbStatus as unknown as TerminalStatus } : {}),
       updatedAt: new Date(),
       lastActivity: new Date(),
     },
@@ -360,7 +380,7 @@ function mapDbSessionToTerminal(session: any): TerminalSession {
     projectId: session.projectId,
     userId: session.userId,
     name: session.name,
-    status: entry?.status || session.status,
+    status: entry?.status || fromDbTerminalStatus(session.status),
     shell: session.shell,
     workingDir: entry?.trackedCwd ?? session.workingDir,
     pid: entry?.pid ?? session.pid ?? null,
