@@ -240,7 +240,7 @@ export async function proxy(req: NextRequest) {
     logger.info("api_request", { requestId, method, path: pathname, session: hasSession });
   }
 
-  if (pathname === "/api/health") {
+  if (pathname === "/api/health" || pathname.startsWith("/api/health/")) {
     return withRequestId(NextResponse.next({ request: { headers: requestHeaders } }));
   }
 
