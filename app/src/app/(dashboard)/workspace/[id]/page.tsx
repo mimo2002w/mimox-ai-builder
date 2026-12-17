@@ -55,6 +55,28 @@ interface EditorBuffer {
   remoteDeleted: boolean;
 }
 
+function highlightCodeText(code: string) {
+  const tokenRe = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|<\/?[a-zA-Z0-9-]+(?:\s|>|$)|<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|\/\/[^\n]*|\b(?:import|from|export|default|const|let|var|function|return|async|await|if|else|for|while|switch|case|break|try|catch|throw|new|class|extends|interface|type|true|false|null|undefined)\b|\b\d+(?:\.\d+)?\b)/g;
+  const nodes: React.ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = tokenRe.exec(code)) !== null) {
+    if (m.index > last) nodes.push(code.slice(last, m.index));
+    const tok = m[0];
+    let cls = "text-[#C9C9D1]";
+    if (tok.startsWith("//") || tok.startsWith("/*") || tok.startsWith("<!--")) cls = "text-[#5A5A62] italic";
+    else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) cls = "text-[#1FCB7A]";
+    else if (tok.startsWith("<")) cls = "text-[#FF6B73]";
+    else if (/^\d/.test(tok)) cls = "text-[#E8A90C]";
+    else cls = "text-[#C084FC]";
+    nodes.push(<span key={k++} className={cls}>{tok}</span>);
+    last = tokenRe.lastIndex;
+  }
+  if (last < code.length) nodes.push(code.slice(last));
+  return nodes;
+}
+
 export default function WorkspacePage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
   const { id: projectId } = use(params);
@@ -95,6 +117,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ id: string
   const [newFileName, setNewFileName] = useState("");
   const editorTaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const highlightRef = useRef<HTMLPreElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastActivityRef = useRef(0);
   const stopReasonRef = useRef<"user" | "timeout" | null>(null);
@@ -1053,35 +1076,51 @@ export default function WorkspacePage({ params }: { params: Promise<{ id: string
                           ))}
                         </div>
                       </div>
-                      <textarea
-                        ref={editorTaRef}
-                        className="mimox-scroll min-w-0 flex-1 resize-none bg-transparent pb-24 pl-3 pr-4 pt-2 font-mono text-[12.5px] leading-[20px] text-[#C9C9D1] caret-[#E8000D] selection:bg-[#E8000D]/30 focus:outline-none"
-                        value={fileContent}
-                        onChange={(e) => {
-                          const path = activeFileRef.current;
-                          if (!path) return;
-                          const cur = buffersRef.current[path] ?? { content: "", saved: "", conflict: null, remoteDeleted: false };
-                          updateBuffers({ ...buffersRef.current, [path]: { ...cur, content: e.target.value } });
-                        }}
-                        onScroll={(e) => {
-                          if (gutterRef.current) gutterRef.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
-                        }}
-                        onSelect={(e) => {
-                          const ta = e.currentTarget;
-                          const upto = ta.value.slice(0, ta.selectionStart);
-                          const lines = upto.split("\n");
-                          setCursorPos({ line: lines.length, col: lines[lines.length - 1].length + 1 });
-                        }}
-                        onKeyDown={(e) => {
-                          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-                            e.preventDefault();
-                            void handleSave();
-                          }
-                        }}
-                        spellCheck={false}
-                        placeholder="Start typing…"
-                        aria-label={`Editing ${activeFile}`}
-                      />
+                      <div className="relative min-w-0 flex-1 overflow-hidden">
+                        <pre
+                          ref={highlightRef}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre-wrap break-words pb-24 pl-3 pr-4 pt-2 font-mono text-[12.5px] leading-[20px] text-[#C9C9D1]"
+                        >
+                          {highlightCodeText(fileContent)}
+                          {fileContent.endsWith("\n") ? " " : ""}
+                        </pre>
+                        <textarea
+                          ref={editorTaRef}
+                          className="mimox-scroll relative z-10 h-full w-full resize-none bg-transparent pb-24 pl-3 pr-4 pt-2 font-mono text-[12.5px] leading-[20px] text-transparent caret-[#E8000D] selection:bg-[#E8000D]/30 focus:outline-none"
+                          value={fileContent}
+                          onChange={(e) => {
+                            const path = activeFileRef.current;
+                            if (!path) return;
+                            const cur = buffersRef.current[path] ?? { content: "", saved: "", conflict: null, remoteDeleted: false };
+                            updateBuffers({ ...buffersRef.current, [path]: { ...cur, content: e.target.value } });
+                          }}
+                          onScroll={(e) => {
+                            const top = e.currentTarget.scrollTop;
+                            const left = e.currentTarget.scrollLeft;
+                            if (gutterRef.current) gutterRef.current.style.transform = `translateY(${-top}px)`;
+                            if (highlightRef.current) {
+                              highlightRef.current.scrollTop = top;
+                              highlightRef.current.scrollLeft = left;
+                            }
+                          }}
+                          onSelect={(e) => {
+                            const ta = e.currentTarget;
+                            const upto = ta.value.slice(0, ta.selectionStart);
+                            const lines = upto.split("\n");
+                            setCursorPos({ line: lines.length, col: lines[lines.length - 1].length + 1 });
+                          }}
+                          onKeyDown={(e) => {
+                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                              e.preventDefault();
+                              void handleSave();
+                            }
+                          }}
+                          spellCheck={false}
+                          placeholder="Start typing…"
+                          aria-label={`Editing ${activeFile}`}
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-2 p-5" aria-busy="true" aria-label={`Loading ${activeFile}`}>

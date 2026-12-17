@@ -282,6 +282,30 @@ const HERO_SCENES = [
   },
 ];
 
+function highlightLine(line: string): React.ReactNode {
+  const tokenRe = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|<\/?[a-zA-Z0-9-]+>?|\b(?:import|from|const|let|var|function|return|export|default|async|await|if|else|new|true|false|null)\b|\b\d+\b|\/\/.*$)/g;
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = tokenRe.exec(line)) !== null) {
+    if (match.index > last) {
+      parts.push(line.slice(last, match.index));
+    }
+    const tok = match[0];
+    let cls = "text-[#EDEDF2]";
+    if (tok.startsWith("//")) cls = "text-[#5A5A62] italic";
+    else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) cls = "text-[#1FCB7A]";
+    else if (tok.startsWith("<")) cls = "text-[#FF6B73]";
+    else if (/^\d+$/.test(tok)) cls = "text-[#E8A90C]";
+    else cls = "text-[#C084FC]";
+    parts.push(<span key={key++} className={cls}>{tok}</span>);
+    last = tokenRe.lastIndex;
+  }
+  if (last < line.length) parts.push(line.slice(last));
+  return parts.length > 0 ? parts : line;
+}
+
 function HeroLiveCoding() {
   const [sceneIdx, setSceneIdx] = useState(0);
   const [visibleChars, setVisibleChars] = useState(0);
@@ -353,7 +377,7 @@ function HeroLiveCoding() {
                 {i + 1}
               </span>
               <span className="text-[#EDEDF2] whitespace-pre-wrap break-all">
-                {line}
+                {highlightLine(line)}
                 {i === typedLines.length - 1 && (
                   <span className="inline-block w-[2px] h-[14px] bg-[#FF0000] align-middle ml-0.5 animate-pulse" />
                 )}
@@ -435,13 +459,24 @@ export default function Home() {
         {/* ---------- Hero ---------- */}
         <section id="hero" className="relative pt-28 sm:pt-36 pb-20 px-4 sm:px-8">
           <div className="max-w-6xl mx-auto">
-            {/* Top Visual Stage: Founder Portrait + Live Animated Mimo Code Screen */}
+            {/* Top Visual Stage: Live Animated Mimo Code Screen (Left) + Founder Portrait (Right) */}
             <div className="grid lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
-              {/* Left: Framed Hero Portrait */}
+              {/* Left: Animated Live Coding Screen */}
+              <motion.div
+                initial={{ opacity: 0, y: 24 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.75, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:col-span-8 relative"
+              >
+                <div className="absolute -inset-6 bg-[radial-gradient(ellipse_at_center,rgba(255,0,0,0.14),transparent_68%)] pointer-events-none" aria-hidden="true" />
+                <HeroLiveCoding />
+              </motion.div>
+
+              {/* Right: Framed Hero Portrait */}
               <motion.div
                 initial={{ opacity: 0, scale: 0.96, y: 20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ duration: 0.7, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.7, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
                 className="lg:col-span-4 relative max-w-sm mx-auto lg:max-w-none w-full"
               >
                 <div className="absolute -inset-4 rounded-[28px] bg-[radial-gradient(ellipse_at_center,rgba(255,0,0,0.22),transparent_70%)] blur-2xl pointer-events-none" aria-hidden="true" />
@@ -469,17 +504,6 @@ export default function Home() {
                     </div>
                   </div>
                 </div>
-              </motion.div>
-
-              {/* Right: Animated Live Coding Screen */}
-              <motion.div
-                initial={{ opacity: 0, y: 24 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.75, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="lg:col-span-8 relative"
-              >
-                <div className="absolute -inset-6 bg-[radial-gradient(ellipse_at_center,rgba(255,0,0,0.14),transparent_68%)] pointer-events-none" aria-hidden="true" />
-                <HeroLiveCoding />
               </motion.div>
             </div>
 
