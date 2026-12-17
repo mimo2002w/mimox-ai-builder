@@ -63,7 +63,15 @@ if (process.env.NODE_ENV === "production") {
 
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_env_validated", service: "mimox" }));
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_migrate_deploy", service: "mimox" }));
-execFileSync("npx", ["prisma", "migrate", "deploy"], { stdio: "inherit", env: process.env });
+execFileSync("prisma", ["migrate", "deploy"], {
+  stdio: "inherit",
+  env: {
+    ...process.env,
+    NODE_PATH: process.env.NODE_PATH
+      ? `${process.env.NODE_PATH}:/usr/local/lib/node_modules`
+      : "/usr/local/lib/node_modules",
+  },
+});
 
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_starting_next", service: "mimox" }));
 execFileSync("node", ["server.js"], { stdio: "inherit", env: process.env });
