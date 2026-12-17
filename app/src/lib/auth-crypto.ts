@@ -3,11 +3,11 @@ import * as bcrypt from "bcryptjs";
 import * as jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 
-const JWT_SECRET = (() => {
+function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("JWT_SECRET is not set");
   return secret;
-})();
+}
 const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS || "12", 10);
 
 export type UserRole = "USER" | "ADMIN";
@@ -28,16 +28,16 @@ export async function comparePassword(plain: string, hash: string): Promise<bool
 }
 
 export function signAccessToken(payload: JWTPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: process.env.JWT_ACCESS_EXPIRY || "15m" });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: process.env.JWT_ACCESS_EXPIRY || "15m" });
 }
 
 export function signRefreshToken(payload: JWTPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: process.env.JWT_REFRESH_EXPIRY || "7d" });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: process.env.JWT_REFRESH_EXPIRY || "7d" });
 }
 
 export function verifyToken(token: string): JWTPayload | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as JWTPayload;
+    return jwt.verify(token, getJwtSecret()) as JWTPayload;
   } catch {
     return null;
   }
