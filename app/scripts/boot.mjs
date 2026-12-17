@@ -63,15 +63,27 @@ if (process.env.NODE_ENV === "production") {
 
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_env_validated", service: "mimox" }));
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_migrate_deploy", service: "mimox" }));
-execFileSync("prisma", ["migrate", "deploy"], {
-  stdio: "inherit",
-  env: {
-    ...process.env,
-    NODE_PATH: process.env.NODE_PATH
-      ? `${process.env.NODE_PATH}:/usr/local/lib/node_modules`
-      : "/usr/local/lib/node_modules",
-  },
-});
+const prismaEnv = {
+  ...process.env,
+  NODE_PATH: process.env.NODE_PATH
+    ? `${process.env.NODE_PATH}:/usr/local/lib/node_modules`
+    : "/usr/local/lib/node_modules",
+};
+
+try {
+  execFileSync("prisma", ["migrate", "deploy"], { stdio: "pipe", env: prismaEnv });
+} catch (err) {
+  const out = `${err?.stdout?.toString?.() ?? ""}\n${err?.stderr?.toString?.() ?? ""}`;
+  console.error(out);
+  const match = out.match(/The `([^`]+)` migration started at .* failed/);
+  if (out.includes("P3009") && match?.[1]) {
+    console.log(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "boot_migrate_resolve", migration: match[1], service: "mimox" }));
+    execFileSync("prisma", ["migrate", "resolve", "--rolled-back", match[1]], { stdio: "inherit", env: prismaEnv });
+    execFileSync("prisma", ["migrate", "deploy"], { stdio: "inherit", env: prismaEnv });
+  } else {
+    throw err;
+  }
+}
 
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_starting_next", service: "mimox" }));
 execFileSync("node", ["server.js"], { stdio: "inherit", env: process.env });
