@@ -296,7 +296,7 @@ async function gatewayChat(models: string[], messages: any[], externalSignal?: A
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), 120_000);
+    const timer = setTimeout(() => controller.abort(), 40_000);
     try {
       const res = await fetch(`${gatewayBaseUrl()}/chat/completions`, {
         method: "POST",

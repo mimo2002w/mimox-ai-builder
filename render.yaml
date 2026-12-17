@@ -39,6 +39,8 @@ services:
         value: MIMOX BUILDER AI
       - key: MIMOX_AGENT_MODEL
         value: kilo-auto/free
+      - key: MIMOX_AGENT_ENGINE
+        value: gateway
       - key: MIMOX_TERMINAL_CONTAINER_MODE
         value: "1"
       - key: NEXT_PUBLIC_ENABLE_WS
