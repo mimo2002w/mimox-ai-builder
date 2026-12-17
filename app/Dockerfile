@@ -24,6 +24,7 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3200
 ENV HOSTNAME="0.0.0.0"
+ENV MIMOX_WORKSPACE_DIR=/app/mimox-workspaces
 
 # Install Kilo CLI and Prisma CLI globally
 RUN npm install -g @kilocode/cli prisma@7.10.1 || npm install -g prisma@7.10.1

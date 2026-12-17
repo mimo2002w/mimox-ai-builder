@@ -27,7 +27,8 @@ export interface GitLogEntry {
 }
 
 function gitDir(projectId: string): string {
-  return path.join(process.cwd(), "..", "mimox-workspaces", ".mimox_workspaces", projectId);
+  const root = process.env.MIMOX_WORKSPACE_DIR || path.join(process.cwd(), "..", "mimox-workspaces");
+  return path.join(root, ".mimox_workspaces", projectId);
 }
 
 function git(cmd: string[], cwd: string) {

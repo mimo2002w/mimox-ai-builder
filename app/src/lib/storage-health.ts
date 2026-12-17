@@ -11,7 +11,7 @@ export interface StorageHealth {
 }
 
 export function checkStorageHealth(): StorageHealth {
-  const workspaceDir = process.env.MIMOX_WORKSPACE_DIR || "/mimox-workspaces";
+  const workspaceDir = process.env.MIMOX_WORKSPACE_DIR || "/app/mimox-workspaces";
   let writable = false;
   let detail = "";
 

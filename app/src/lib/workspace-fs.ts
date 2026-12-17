@@ -9,7 +9,7 @@ import { listProjectFiles, upsertProjectFile, deleteProjectFile } from "./projec
 // Next.js/Turbopack file watcher and never destabilise the platform on port 3200.
 // The database remains the source of truth; the mirror is rebuilt from it before each run.
 
-const MIMOX_ROOT = path.join(process.cwd(), "..", "mimox-workspaces");
+const MIMOX_ROOT = process.env.MIMOX_WORKSPACE_DIR || path.join(process.cwd(), "..", "mimox-workspaces");
 const MIRROR_BASE = path.join(MIMOX_ROOT, ".mimox_workspaces");
 const LEGACY_MIRROR_BASE_UNDERSCORE = path.join(process.cwd(), ".mimox_workspaces");
 const LEGACY_MIRROR_BASE_HYPHEN = path.join(process.cwd(), ".mimox-workspaces");

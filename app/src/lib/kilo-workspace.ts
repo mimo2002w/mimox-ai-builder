@@ -7,7 +7,7 @@ import * as path from "path";
 import { deleteProjectFile, upsertProjectFile } from "./project-files";
 import { ensureWorkspaceMigration } from "./workspace-fs";
 
-const MIMOX_ROOT = path.join(process.cwd(), "..", "mimox-workspaces");
+const MIMOX_ROOT = process.env.MIMOX_WORKSPACE_DIR || path.join(process.cwd(), "..", "mimox-workspaces");
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".next", "dist", "build"]);
 
