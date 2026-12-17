@@ -25,7 +25,7 @@ export async function GET(
     await syncDiskToDb(projectId, user.id).catch(() => {});
 
     const files = await prisma.projectFile.findMany({
-      where: { projectId },
+      where: { projectId, isArchived: false, isDirectory: false },
       orderBy: { path: "asc" },
     });
 
@@ -35,8 +35,8 @@ export async function GET(
       .replace(/^-+|-+$/g, "") || "project";
 
     const zipBuffer = buildZipBuffer(
-      files.map((f: { path: string; content: string }) => ({
-        path: `${safeName}/${f.path}`,
+      files.map((f: { path: string; content: string | null }) => ({
+        path: `${safeName}/${f.path.replace(/^\/+/, "")}`,
         content: f.content ?? "",
       }))
     );
