@@ -15,6 +15,7 @@ import {
   ArrowRight,
   Layout,
   Globe,
+  Trash2,
 } from "lucide-react";
 
 import { MimoxSpinner } from "@/components/LoadingIndicator";
@@ -24,6 +25,8 @@ export default function DashboardPage() {
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState("Developer");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [stats, setStats] = useState([
     { label: "Active Projects", value: "0", icon: <Cpu className="w-5 h-5" />, color: "#FF0000" },
@@ -152,11 +155,53 @@ export default function DashboardPage() {
                       <div className="w-10 h-10 rounded-lg bg-[#141417] flex items-center justify-center text-[#FF0000] font-bold text-lg">
                         {p.name.charAt(0).toUpperCase()}
                       </div>
-                      <span className={`text-[10px] font-bold px-2 py-1 rounded border uppercase tracking-tighter ${
-                        p.status === "RUNNING" ? "border-[#FF0000]/30 text-[#FF0000] bg-[#FF0000]/10" : "border-[#232328] text-[#5A5A62]"
-                      }`}>
-                        {p.status}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[10px] font-bold px-2 py-1 rounded border uppercase tracking-tighter ${
+                          p.status === "RUNNING" ? "border-[#FF0000]/30 text-[#FF0000] bg-[#FF0000]/10" : "border-[#232328] text-[#5A5A62]"
+                        }`}>
+                          {p.status}
+                        </span>
+                        {confirmDeleteId === p.id ? (
+                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              disabled={deletingId === p.id}
+                              onClick={async () => {
+                                setDeletingId(p.id);
+                                try {
+                                  const res = await fetch(`/api/projects/${p.id}`, { method: "DELETE" });
+                                  if (res.ok) setProjects((prev) => prev.filter((item) => item.id !== p.id));
+                                } catch {}
+                                finally {
+                                  setDeletingId(null);
+                                  setConfirmDeleteId(null);
+                                }
+                              }}
+                              className="px-2 py-1 rounded text-[10px] font-semibold bg-[#E8000D] text-white hover:bg-[#FF2A33] disabled:opacity-50"
+                            >
+                              {deletingId === p.id ? "Deleting…" : "Confirm"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === p.id}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded text-[10px] font-medium border border-white/10 text-[#8A8A94] hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(p.id); }}
+                            className="p-1.5 rounded-md text-[#5A5A62] hover:bg-[#E8000D]/15 hover:text-[#FF6B73] transition-colors"
+                            title="Delete project"
+                            aria-label={`Delete ${p.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <h4 className="font-semibold text-[#E0E0E5] mb-1">{p.name}</h4>
                     <p className="text-xs text-[#8A8A94] mb-4 line-clamp-2">{p.description || "No description"}</p>
