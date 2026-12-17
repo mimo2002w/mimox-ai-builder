@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import Logo from "@/components/Logo";
 import GoogleIcon from "@/components/GoogleIcon";
 import UserAvatar from "@/components/UserAvatar";
-import { fetchSessionUser, startGoogleSignIn, type SessionUser } from "@/lib/auth-client";
+import { fetchSessionUser, type SessionUser } from "@/lib/auth-client";
 import { ArrowRight, Menu, X } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -81,12 +81,12 @@ export default function PublicNavbar() {
               <Link href="/login" className="btn btn-ghost btn-sm px-4 py-2.5">
                 Sign In
               </Link>
-              <button
-                onClick={startGoogleSignIn}
+              <a
+                href="/api/auth/google"
                 className="btn btn-outline btn-sm px-4 py-2.5 flex items-center gap-2"
               >
                 <GoogleIcon className="w-4 h-4" /> Sign in with Google
-              </button>
+              </a>
               <Link href="/register" className="btn btn-primary btn-sm px-5 py-2.5 flex items-center gap-2">
                 Get Started <ArrowRight className="w-4 h-4" />
               </Link>
@@ -142,12 +142,13 @@ export default function PublicNavbar() {
                   </Link>
                 ) : (
                   <>
-                    <button
-                      onClick={startGoogleSignIn}
+                    <a
+                      href="/api/auth/google"
+                      onClick={() => setMobileOpen(false)}
                       className="btn btn-outline w-full py-3.5 flex items-center justify-center gap-2.5"
                     >
                       <GoogleIcon className="w-5 h-5" /> Sign in with Google
-                    </button>
+                    </a>
                     <div className="grid grid-cols-2 gap-2.5">
                       <Link
                         href="/login"
