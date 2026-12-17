@@ -9,7 +9,9 @@ app/out/
 # env files — never tracked (secrets live in .env only, read at runtime)
 .env
 app/.env
-.env*
+.env.local
+.env.production
+.env.development
 
 # dev mock database and backups — never tracked
 app/.mimox_dev_db.json*
@@ -40,3 +42,9 @@ app/tests/.build-watcher/
 
 # vercel
 .vercel
+
+# local scratch / backups
+.backup/
+create-project.json
+app/auth-debug-test.mjs
+app/*.bak.ts.txt

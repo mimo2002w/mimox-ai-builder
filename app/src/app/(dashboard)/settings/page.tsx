@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import UserAvatar from "@/components/UserAvatar";
 import { displayName, fetchSessionUser, logout as logoutRequest, type SessionUser } from "@/lib/auth-client";
-import { User, Palette, Bell, Lock, LogOut, ArrowRight } from "lucide-react";
+import { User, Palette, Bell, Lock, LogOut, ArrowRight, Bot, Check } from "lucide-react";
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -105,6 +105,31 @@ export default function SettingsPage() {
                   <Link href="#" className="text-sm text-[#FF0000] hover:text-[#FF3333] font-medium">
                     Change Password <ArrowRight className="w-3 h-3 ml-1" />
                   </Link>
+                </div>
+              </div>
+
+              <div className="border-b border-[#232328] pb-6">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-3">
+                    <Bot className="w-5 h-5 text-[#FF0000]" />
+                    <div>
+                      <h4 className="font-medium text-[#8A8A94]">AI Model</h4>
+                      <p className="text-xs text-[#5A5A62]">اختر النموذج الافتراضي لوكيل MIMOX AI (نماذج مجانية فقط)</p>
+                    </div>
+                  </div>
+                  <select
+                    defaultValue="kilo-auto/free"
+                    onChange={(e) => {
+                      try { window.localStorage.setItem("mimox-agent-model", e.target.value); } catch {}
+                    }}
+                    className="bg-[#0B0B0D] border border-[#232328] rounded-lg p-2.5 text-[#E0E0E5] focus:border-[#FF0000] focus:outline-none max-w-sm"
+                  >
+                    <option value="kilo-auto/free">kilo-auto/free (افتراضي — مجاني)</option>
+                    <option value="meta/muse-ember-1.1:free">meta/muse-ember-1.1:free (مجاني)</option>
+                    <option value="nvidia/nemotron-3.5-lightning:free">nvidia/nemotron-3.5-lightning:free (مجاني)</option>
+                    <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free (مجاني)</option>
+                    <option value="z-ai/glm-5.3:free">z-ai/glm-5.3:free (مجاني)</option>
+                  </select>
                 </div>
               </div>
 

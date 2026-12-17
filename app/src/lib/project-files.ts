@@ -6,6 +6,7 @@ import * as path from "path";
 import * as crypto from "crypto";
 import { projectMirrorDir } from "./workspace-fs";
 import { initProjectGit, commitProjectGit } from "./git-project";
+import { validateProjectPath } from "./security";
 
 // Shared file operations used by the files API, template seeding, the agent
 // tool loop and disk mirroring. All access is scoped by projectId; callers
@@ -49,7 +50,9 @@ export async function listProjectFiles(projectId: string): Promise<FileRecord[]>
 }
 
 export async function readProjectFile(projectId: string, filePath: string): Promise<FileRecord | null> {
-  const cleanPath = filePath.replace(/^\/+/, "").split("/").filter((p) => p && p !== "." && p !== "..").join("/");
+  const validated = validateProjectPath(filePath);
+  if (!validated.safe || !validated.cleanPath) return null;
+  const cleanPath = validated.cleanPath;
   const file = await (prisma as any).projectFile.findFirst({
     where: { projectId, path: cleanPath },
   });
@@ -167,7 +170,9 @@ export async function upsertProjectFile(
   content: string,
   opts: UpsertFileOptions = {}
 ): Promise<FileRecord> {
-  const cleanPath = filePath.replace(/^\/+/, "").split("/").filter((p) => p && p !== "." && p !== "..").join("/");
+  const validated = validateProjectPath(filePath);
+  if (!validated.safe || !validated.cleanPath) throw new Error("Invalid file path: path traversal is not allowed");
+  const cleanPath = validated.cleanPath;
   if (!cleanPath) throw new Error("Invalid file path");
   const dirPath = cleanPath.includes("/") ? cleanPath.substring(0, cleanPath.lastIndexOf("/")) : "";
   const parentId = await ensureParentDirs(projectId, dirPath);
@@ -201,12 +206,36 @@ export async function upsertProjectFile(
     modifiedById: userId,
     lastModifiedAt: new Date(),
   };
-  let record: FileRecord;
+  let record: FileRecord | null = null;
   if (existing) {
-    record = (await (prisma as any).projectFile.update({
-      where: { id: existing.id },
-      data,
-    })) as FileRecord;
+    const currentVersion = Number(existing.version ?? 1);
+    const where: any = { id: existing.id };
+    const updateData: any = { ...data, version: { increment: 1 } };
+    if (opts.expectedVersion !== undefined) {
+      where.version = currentVersion;
+    }
+    try {
+      record = (await (prisma as any).projectFile.update({
+        where,
+        data: updateData,
+      })) as FileRecord | null;
+    } catch (e: any) {
+      if (opts.expectedVersion !== undefined && e?.code === "P2025") {
+        throw new Error(
+          `File version conflict: expected ${opts.expectedVersion}, current ${currentVersion}.`,
+        );
+      }
+      throw e;
+    }
+    // Mock store returns null instead of throwing P2025.
+    if (!record) {
+      if (opts.expectedVersion !== undefined) {
+        throw new Error(
+          `File version conflict: expected ${opts.expectedVersion}, current ${currentVersion}.`,
+        );
+      }
+      throw new Error("File update failed: record not found");
+    }
   } else {
     record = (await (prisma as any).projectFile.create({
       data: {
@@ -218,6 +247,8 @@ export async function upsertProjectFile(
       },
     })) as FileRecord;
   }
+
+  if (!record) throw new Error("File update failed: record not found");
 
   const diff = oldContent === content ? undefined : buildFileChangeDiff(oldContent, content) ?? undefined;
   publishFileChange(projectId, {
@@ -236,11 +267,14 @@ export async function upsertProjectFile(
 }
 
 export async function deleteProjectFile(projectId: string, filePath: string): Promise<boolean> {
-  const file = await readProjectFile(projectId, filePath);
+  const validated = validateProjectPath(filePath);
+  if (!validated.safe || !validated.cleanPath) return false;
+  const cleanPath = validated.cleanPath;
+  const file = await readProjectFile(projectId, cleanPath);
   if (!file) return false;
   await (prisma as any).projectFile.delete({ where: { id: file.id } });
-  try { await fs.rm(path.join(projectMirrorDir(projectId), ...filePath.split("/")), { force: true }); } catch {}
-  try { await fs.rm(sidecarPath(projectId, filePath), { force: true }); } catch {}
+  try { await fs.rm(path.join(projectMirrorDir(projectId), ...cleanPath.split("/")), { force: true }); } catch {}
+  try { await fs.rm(sidecarPath(projectId, cleanPath), { force: true }); } catch {}
   publishFileChange(projectId, { path: file.path, action: "deleted", origin: "agent" });
 
   initProjectGit(projectId);
@@ -254,17 +288,20 @@ export async function renameProjectFile(
   oldPath: string,
   newPath: string
 ): Promise<FileRecord | null> {
+  const oldValid = validateProjectPath(oldPath);
+  const newValid = validateProjectPath(newPath);
+  if (!oldValid.safe || !oldValid.cleanPath || !newValid.safe || !newValid.cleanPath) return null;
   const file = await (prisma as any).projectFile.findFirst({
-    where: { projectId, path: oldPath },
+    where: { projectId, path: oldValid.cleanPath },
   });
   if (!file) return null;
   const clash = await (prisma as any).projectFile.findFirst({
-    where: { projectId, path: newPath },
+    where: { projectId, path: newValid.cleanPath },
   });
   if (clash) throw new Error("Target path already exists");
   const updated = (await (prisma as any).projectFile.update({
     where: { id: file.id },
-    data: { path: newPath, name: newPath.split("/").pop() || newPath, modifiedById: userId, version: Number(file.version ?? 1) + 1 },
+    data: { path: newValid.cleanPath, name: newValid.cleanPath.split("/").pop() || newValid.cleanPath, modifiedById: userId, version: Number(file.version ?? 1) + 1 },
   })) as FileRecord;
   publishFileChange(projectId, {
     path: newPath,

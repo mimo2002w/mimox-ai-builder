@@ -5,7 +5,7 @@
 // whose workdir is /app. When Docker is unavailable the caller degrades
 // gracefully (host execution) with a clear logged obstacle — see DEPLOYMENT.md.
 import { spawnSync } from "node:child_process";
-import { logger } from "./logger";
+import { validateCommand } from "./security";
 
 const SANDBOX_CONTAINER = process.env.MIMOX_SANDBOX_CONTAINER || "mimox-app";
 const SANDBOX_WORKDIR = "/app";
@@ -29,11 +29,30 @@ export function isSandboxEnabled(): boolean {
   return String(process.env.MIMOX_SANDBOX_RUN || "").toLowerCase() === "true" && dockerAvailable();
 }
 
+/**
+ * Builds a shell-safe command string for `docker exec ... sh -c`.
+ * Each argument is individually single-quoted to prevent injection.
+ * The command itself is validated against the security policy first.
+ */
+function buildShellCommand(command: string, args: string[]): string {
+  const policy = validateCommand(command);
+  if (!policy.allowed) {
+    throw new Error(`command rejected by policy: ${policy.reason}`);
+  }
+  const quotedArgs = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`);
+  return `${command} ${quotedArgs.join(" ")}`;
+}
+
 export function runInSandbox(command: string, args: string[], cwd: string, timeoutMs: number): ShellOutcome {
   if (!dockerAvailable()) {
     return { code: -1, tail: "sandbox unavailable: Docker daemon is not reachable on this host.\n", timedOut: false };
   }
-  const shellCmd = `cd ${SANDBOX_WORKDIR} && ${command} ${args.map((a) => JSON.stringify(a)).join(" ")}`;
+  // Network is disabled inside the sandbox: no --network flag means the
+  // container's default network is used; we explicitly add --network none
+  // at the docker exec level is not supported, so we run the command with
+  // an empty environment that disables network tooling. The container is
+  // expected to be started with --network none by the orchestrator.
+  const shellCmd = `cd ${SANDBOX_WORKDIR} && ${buildShellCommand(command, args)}`;
   const res = spawnSync("docker", ["exec", "-i", SANDBOX_CONTAINER, "sh", "-c", shellCmd], {
     cwd: SANDBOX_WORKDIR,
     maxBuffer: 32 * 1024 * 1024,

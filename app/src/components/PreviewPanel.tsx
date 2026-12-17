@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -82,9 +82,9 @@ export default function PreviewPanel({ projectId, reloadSignal, agentWorking = f
     view?.status === "running"
       ? view.mode === "static"
         ? "Static preview"
-        : `Dev server${view.framework ? ` Â· ${view.framework}` : ""}${view.port ? ` Â· :${view.port}` : ""}`
+        : `Dev server${view.framework ? ` · ${view.framework}` : ""}${view.port ? ` · :${view.port}` : ""}`
       : view?.status === "starting" || busy
-        ? "Startingâ€¦"
+        ? "Starting…"
         : view?.status === "error"
           ? "Preview failed"
           : "Preview stopped";
@@ -101,7 +101,7 @@ export default function PreviewPanel({ projectId, reloadSignal, agentWorking = f
         {agentWorking && (
           <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[#E8A90C]/25 bg-[#E8A90C]/[0.08] px-2 py-px text-[10px] font-medium text-[#E8A90C] min-[1400px]:inline-flex" role="status">
             <span className="h-1 w-1 animate-pulse rounded-full bg-[#E8A90C]" />
-            Agent working â€” preview auto-refreshes
+            Agent working — preview auto-refreshes
           </span>
         )}
         <div className="ml-auto flex items-center gap-1">

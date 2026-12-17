@@ -18,18 +18,25 @@ const KNOWN_INSECURE_DEFAULTS = new Set([
 ]);
 
 const envSchema = z.object({
+  NODE_ENV: z.string().default("development"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  JWT_SECRET: z
-    .string()
-    .min(32, "JWT_SECRET must be at least 32 characters")
-    .refine((v) => !KNOWN_INSECURE_DEFAULTS.has(v) && v.length >= 16, "JWT_SECRET must not be a known insecure default"),
-  NEXTAUTH_SECRET: z.string().min(1, "NEXTAUTH_SECRET is required"),
+  REDIS_URL: z.string().min(1, "REDIS_URL is required"),
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  NEXTAUTH_SECRET: z.string().min(32, "NEXTAUTH_SECRET must be at least 32 characters"),
   NEXTAUTH_URL: z.string().url("NEXTAUTH_URL must be a valid URL"),
 });
+
+function isKnownInsecure(value: string): boolean {
+  return KNOWN_INSECURE_DEFAULTS.has(value) || value.length < 16;
+}
 
 function fatal(msg: string) {
   console.error(JSON.stringify({ ts: new Date().toISOString(), level: "fatal", event: "boot_failed", service: "mimox", error: msg }));
   process.exit(1);
+}
+
+if (!process.env.NEXTAUTH_URL && process.env.RENDER_EXTERNAL_URL) {
+  process.env.NEXTAUTH_URL = process.env.RENDER_EXTERNAL_URL;
 }
 
 const parsed = envSchema.safeParse(process.env);
@@ -38,12 +45,20 @@ if (!parsed.success) {
   fatal(`invalid environment configuration — ${issues}`);
 }
 
-const REQUIRED_FOR_PROD = ["DATABASE_URL", "JWT_SECRET", "NEXTAUTH_SECRET"];
+const REQUIRED_FOR_PROD = ["DATABASE_URL", "REDIS_URL", "JWT_SECRET", "NEXTAUTH_SECRET", "NEXTAUTH_URL"];
 const missing = REQUIRED_FOR_PROD.filter((k) => !process.env[k]);
 if (missing.length > 0) fatal("missing required env vars: " + missing.join(", "));
 
-if (process.env.DATA_STORE !== "postgres") {
-  fatal("DATA_STORE=postgres is required in production");
+if (process.env.NODE_ENV === "production") {
+  if (process.env.DATA_STORE !== "postgres") {
+    fatal("DATA_STORE=postgres is required in production");
+  }
+  if (isKnownInsecure(process.env.JWT_SECRET ?? "")) {
+    fatal("JWT_SECRET must not be a known insecure default");
+  }
+  if (isKnownInsecure(process.env.NEXTAUTH_SECRET ?? "")) {
+    fatal("NEXTAUTH_SECRET must not be a known insecure default");
+  }
 }
 
 console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "boot_env_validated", service: "mimox" }));

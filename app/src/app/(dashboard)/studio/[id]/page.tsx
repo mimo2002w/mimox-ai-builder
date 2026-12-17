@@ -13,7 +13,7 @@ import { applyAgentEvent, applyAgentBusFrame, type AgentChatMessage } from "@/li
 import { streamAgentRun } from "@/lib/agent-run-client";
 import { unlockAgentSound, playTypeTick, playCompleteSound } from "@/lib/agent-sound";
 import { fileChangeFromEvent, resolveRemoteContent, type FileChangePayload } from "@/lib/file-sync";
-import { FileCode, Folder, Save, X, ChevronRight, ChevronDown, Search, Play, MessageCircle, Terminal, Trash2 } from "lucide-react";
+import { FileCode, Folder, Save, X, ChevronRight, ChevronDown, Search, Play, MessageCircle, Terminal, Trash2, Bot } from "lucide-react";
 
 type FileNode = { id: string; name: string; path: string; isDirectory: boolean; children?: FileNode[] };
 
@@ -29,6 +29,9 @@ export default function StudioPage({ params }: { params: Promise<{ id: string }>
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [aiMessages, setAiMessages] = useState<AgentChatMessage[]>([]);
   const [aiInput, setAiInput] = useState("");
+  const [aiModel, setAiModel] = useState(() => {
+    try { return window.localStorage.getItem("mimox-agent-model") || "kilo-auto/free"; } catch { return "kilo-auto/free"; }
+  });
   const [running, setRunning] = useState(false);
   const [soundOn, setSoundOn] = useState(() => {
     try { return window.localStorage.getItem("mimox-agent-sound") !== "0"; } catch { return true; }
@@ -208,6 +211,7 @@ export default function StudioPage({ params }: { params: Promise<{ id: string }>
       await streamAgentRun({
         projectId,
         prompt: promptText,
+        model: aiModel,
         signal: controller.signal,
         onFrame: (ev: any) => {
           lastActivityRef.current = Date.now();
@@ -724,6 +728,27 @@ export default function StudioPage({ params }: { params: Promise<{ id: string }>
                 onNewChat={() => { abortRef.current?.abort(); setRunning(false); setAiMessages([]); }}
                 onClose={() => setAiOpen(false)}
               />
+              <div className="shrink-0 border-t border-white/[0.06] bg-[#0D0D10] px-3 py-2">
+                <label className="flex items-center gap-2 text-[10px] text-[#8A8A94] uppercase tracking-wider font-bold">
+                  <Bot className="h-3 w-3 shrink-0 text-[#E8000D]" aria-hidden="true" />
+                  النموذج:
+                </label>
+                <select
+                  value={aiModel}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setAiModel(next);
+                    try { window.localStorage.setItem("mimox-agent-model", next); } catch {}
+                  }}
+                  className="ml-auto bg-[#0B0B0D] border border-[#232328] rounded-lg p-1.5 text-[11px] text-[#E0E0E5] focus:border-[#FF0000] focus:outline-none w-[220px]"
+                >
+                  <option value="kilo-auto/free">kilo-auto/free (مجاني)</option>
+                  <option value="meta/muse-ember-1.1:free">meta/muse-ember-1.1:free</option>
+                  <option value="nvidia/nemotron-3.5-lightning:free">nvidia/nemotron-3.5-lightning:free</option>
+                  <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free</option>
+                  <option value="z-ai/glm-5.3:free">z-ai/glm-5.3:free</option>
+                </select>
+              </div>
               <AgentConversation
                 messages={aiMessages}
                 running={running}

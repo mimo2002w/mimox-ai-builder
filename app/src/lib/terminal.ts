@@ -1,66 +1,110 @@
-// Asynchronous terminal process registry.
+// Professional Terminal Session Management for MIMOX BUILDER AI
 //
-// Commands run for real inside the project workspace mirror (the same on-disk
-// copy the agent and editor operate on) via a local shell. Each spawned
-// process is tracked in a global registry keyed by a process id, so callers
-// can stream its stdout/stderr live and cancel (kill the whole process tree,
-// Windows-safe) at any time. Long-running commands such as `npm install` are
-// NOT killed after 30s: they run until completion or explicit cancellation.
-//
-// Registry lives on globalThis so it survives dev-mode module reloads and is
-// shared by every route within this process.
+// This module provides a complete terminal system with:
+// - Multiple persistent sessions per project/user
+// - Docker sandbox isolation (primary) with local fallback
+// - Real-time streaming via SSE
+// - Session persistence across page reloads
+// - Process lifecycle management
+// - Security enforcement and audit logging
 
-import { spawn, type ChildProcess } from "child_process";
+import { spawn, type ChildProcess, execFile, execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
-import { execFile } from "child_process";
 import { existsSync } from "fs";
+import { prisma } from "./prisma";
 import {
   killProcessTree,
   killProcessTreeSync,
   killTrackedProcess,
   killTrackedProcessAsync,
   isProcessAlive,
+  listTrackedProcesses,
+  getTrackedProcess,
+  drainProcessOutput,
+  subscribeProcessOutput,
+  registerProcessCleanupOnce,
 } from "./kilo-runtime";
 import { logger } from "./logger";
+import { validateCommand, defaultResourceLimits, isSandboxExecutionAllowed } from "./security";
+import { auditLog } from "./audit";
+import { syncDbToDisk, syncDiskToDb, projectMirrorDir, ensureWorkspaceMigration } from "./workspace-fs";
 
-export type TerminalStatus = "started" | "running" | "exited" | "killed" | "error";
+export type TerminalStatus = "idle" | "running" | "exited" | "killed" | "error" | "disconnected";
 
-export interface TerminalProcess {
+export interface TerminalSession {
   id: string;
   projectId: string;
   userId: string;
-  command: string;
-  cwd: string;
-  pid: number | null;
+  name: string | null;
   status: TerminalStatus;
+  shell: string;
+  workingDir: string;
+  pid: number | null;
+  processId: string | null; // kilo-runtime process ID
   exitCode: number | null;
-  startedAt: number;
-  finishedAt: number | null;
+  isActive: boolean;
+  cols: number;
+  rows: number;
+  createdAt: number;
+  updatedAt: number;
+  lastActivity: number;
+  closedAt: number | null;
   /** Combined output lines, newest appended. Capped. */
   output: string[];
-  killed: boolean;
 }
 
-interface ProcEntry extends TerminalProcess {
+export interface TerminalProcessInfo extends TerminalSession {
+  command: string;
+  cwd: string;
+  startedAt: number;
+  finishedAt: number | null;
+  killed: boolean;
+  containerId: string | null;
+}
+
+interface ProcEntry extends TerminalSession {
+  command: string;
+  cwd: string;
+  startedAt: number;
+  finishedAt: number | null;
+  killed: boolean;
   proc: ChildProcess | null;
-  listeners: Set<(chunk: { stream: "stdout" | "stderr"; text: string }) => void>;
+  listeners: Set<(chunk: { stream: "stdout" | "stderr" | "exit"; text: string }) => void>;
+  containerId: string | null;
+  stdin?: NodeJS.WritableStream | null;
+  /** Persistent shell process kept alive across commands in this session. */
+  shellProc?: ChildProcess | null;
+  /** Session-scoped environment variables (export/set persist between commands). */
+  sessionEnv?: Map<string, string>;
+  /** Current working directory tracked per session (persists across commands). */
+  trackedCwd?: string | null;
+  /** Project root mirror directory (sandbox boundary). */
+  projectRoot?: string | null;
 }
 
 const g = globalThis as unknown as { __mimoxTerminals?: Map<string, ProcEntry> };
 const registry: Map<string, ProcEntry> = (g.__mimoxTerminals ??= new Map());
 
-const MAX_OUTPUT_LINES = 2000;
-const DEFAULT_SHELL_TIMEOUT_MS = 0; // 0 = no kill timeout; commands run until completion or cancellation
+const MAX_OUTPUT_LINES = 5000;
+const DEFAULT_SHELL_TIMEOUT_MS = 0;
+const SESSION_LIMIT_PER_PROJECT = 10;
+const SESSION_LIMIT_PER_USER = 20;
+const CD_PATTERN = /^\s*cd\s+/i;
+const PWD_PATTERN = /^\s*pwd\s*$/i;
+const EXPORT_PATTERN = /^\s*export\s+/i;
+const SET_PATTERN = /^\s*set\s+/i;
 
 function pushOutput(entry: ProcEntry, stream: "stdout" | "stderr", text: string) {
-  for (const line of text.split(/\r?\n/)) {
+  const cleaned = text.replace(/__MIMOX_END__\s+[^\r\n]*/g, "");
+  for (const line of cleaned.split(/\r?\n/)) {
     if (line === "") continue;
     entry.output.push(`[${stream}] ${line}`);
     if (entry.output.length > MAX_OUTPUT_LINES) entry.output.splice(0, entry.output.length - MAX_OUTPUT_LINES);
   }
+  if (!cleaned) return;
   for (const fn of entry.listeners) {
-    try { fn({ stream, text }); } catch {}
+    try { fn({ stream, text: cleaned }); } catch {}
   }
 }
 
@@ -108,179 +152,996 @@ async function resolveLocalShell(): Promise<{ bin: string; argsFor: (c: string) 
 }
 
 export function isLocalTerminalEnabled(): boolean {
+  // In production, local shell is only allowed when explicitly running inside
+  // an isolated container PaaS (e.g. Render/Railway) without a Docker socket.
+  if (process.env.NODE_ENV === "production") {
+    const containerMode = String(process.env.MIMOX_TERMINAL_CONTAINER_MODE || "").trim().toLowerCase();
+    return containerMode === "1" || containerMode === "true";
+  }
   const v = String(process.env.MIMOX_TERMINAL_LOCAL || "").trim().toLowerCase();
   return v === "1" || v === "true";
 }
 
-export function listTerminalProcesses(projectId?: string): TerminalProcess[] {
-  const out: TerminalProcess[] = [];
-  for (const e of registry.values()) {
-    if (projectId && e.projectId !== projectId) continue;
-    out.push({
-      id: e.id, projectId: e.projectId, userId: e.userId, command: e.command, cwd: e.cwd,
-      pid: e.pid, status: e.status, exitCode: e.exitCode, startedAt: e.startedAt,
-      finishedAt: e.finishedAt, output: [...e.output], killed: e.killed,
+const TERMINAL_IMAGE = () => process.env.MIMOX_TERMINAL_IMAGE || "node:20-alpine";
+
+let dockerCache: { at: number; ok: boolean } | null = null;
+
+export async function isDockerAvailable(force = false): Promise<boolean> {
+  if (!force && dockerCache && Date.now() - dockerCache.at < 30_000) return dockerCache.ok;
+  const ok = await new Promise<boolean>((resolve) => {
+    execFile("docker", ["info", "--format", "{{.ServerVersion}}"], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+      resolve(!err && String(stdout || "").trim().length > 0);
     });
-  }
-  return out;
+  });
+  dockerCache = { at: Date.now(), ok };
+  return ok;
 }
 
-export function getTerminalProcess(id: string): TerminalProcess | undefined {
-  const e = registry.get(id);
-  if (!e) return undefined;
+// Serialize terminal executions per project to avoid mirror corruption
+const execChains = new Map<string, Promise<unknown>>();
+
+function withProjectExecLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = execChains.get(projectId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(() => undefined, () => undefined);
+  execChains.set(projectId, tail);
+  void tail.then(() => {
+    if (execChains.get(projectId) === tail) execChains.delete(projectId);
+  });
+  return run;
+}
+
+// ---------------------------------------------------------------------------
+// Database-backed session management
+// ---------------------------------------------------------------------------
+
+export async function createTerminalSession(
+  projectId: string,
+  userId: string,
+  name?: string,
+  workingDir: string = "/",
+  cols: number = 80,
+  rows: number = 24
+): Promise<TerminalSession> {
+  // Check session limits
+  const projectSessions = await prisma.terminalSession.count({
+    where: { projectId, isActive: true },
+  });
+  if (projectSessions >= SESSION_LIMIT_PER_PROJECT) {
+    throw new Error(`Maximum terminal sessions per project (${SESSION_LIMIT_PER_PROJECT}) reached`);
+  }
+
+  const userSessions = await prisma.terminalSession.count({
+    where: { userId, isActive: true },
+  });
+  if (userSessions >= SESSION_LIMIT_PER_USER) {
+    throw new Error(`Maximum terminal sessions per user (${SESSION_LIMIT_PER_USER}) reached`);
+  }
+
+  // Resolve the project root mirror directory as the default working directory.
+  // Terminal must start inside the real project folder, never in a system/general folder.
+  let projectRoot: string | null = null;
+  let resolvedWorkingDir = workingDir;
+  try {
+    projectRoot = projectMirrorDir(projectId);
+    if (workingDir === "/" || !workingDir) {
+      resolvedWorkingDir = projectRoot;
+    }
+  } catch {
+    projectRoot = null;
+  }
+
+  const session = await prisma.terminalSession.create({
+    data: {
+      projectId,
+      userId,
+      name: name || `Terminal ${projectSessions + 1}`,
+      workingDir: resolvedWorkingDir,
+      shell: process.platform === "win32" ? "cmd" : "bash",
+      cols,
+      rows,
+      status: "idle",
+      isActive: true,
+    },
+  });
+
+  return mapDbSessionToTerminal(session);
+}
+
+export async function getTerminalSession(id: string, userId: string): Promise<TerminalSession | null> {
+  const session = await prisma.terminalSession.findFirst({
+    where: { id, userId, isActive: true },
+  });
+  return session ? mapDbSessionToTerminal(session) : null;
+}
+
+export async function getTerminalSessionById(id: string): Promise<TerminalSession | null> {
+  const session = await prisma.terminalSession.findUnique({ where: { id } });
+  return session ? mapDbSessionToTerminal(session) : null;
+}
+
+export async function listTerminalSessions(projectId: string, userId: string): Promise<TerminalSession[]> {
+  const sessions = await prisma.terminalSession.findMany({
+    where: { projectId, userId, isActive: true },
+    orderBy: { lastActivity: "desc" },
+  });
+  return sessions.map(mapDbSessionToTerminal);
+}
+
+export async function updateTerminalSession(
+  id: string,
+  userId: string,
+  data: Partial<Pick<TerminalSession, "name" | "workingDir" | "cols" | "rows" | "status" | "pid" | "processId" | "exitCode" | "isActive" | "closedAt">>
+): Promise<TerminalSession | null> {
+  const session = await prisma.terminalSession.findFirst({ where: { id, userId } });
+  if (!session) return null;
+
+  const updated = await prisma.terminalSession.update({
+    where: { id },
+    data: {
+      ...data,
+      updatedAt: new Date(),
+      lastActivity: new Date(),
+    },
+  });
+  return mapDbSessionToTerminal(updated);
+}
+
+export async function closeTerminalSession(id: string, userId: string): Promise<boolean> {
+  const session = await prisma.terminalSession.findFirst({ where: { id, userId } });
+  if (!session) return false;
+
+  // Kill any running process
+  if (session.processId) {
+    await killTrackedProcessAsync(session.processId);
+  }
+
+  // Clean up registry entry
+  const entry = registry.get(id);
+  if (entry) {
+    if (entry.shellProc && entry.shellProc.pid) {
+      killProcessTreeSync(entry.shellProc);
+    }
+    if (entry.proc && entry.proc.pid) {
+      killProcessTreeSync(entry.proc);
+    }
+    registry.delete(id);
+  }
+
+  await prisma.terminalSession.update({
+    where: { id },
+    data: {
+      isActive: false,
+      status: "disconnected",
+      closedAt: new Date(),
+      updatedAt: new Date(),
+    },
+  });
+  return true;
+}
+
+export async function deleteTerminalSession(id: string, userId: string): Promise<boolean> {
+  const session = await prisma.terminalSession.findFirst({ where: { id, userId } });
+  if (!session) return false;
+
+  await closeTerminalSession(id, userId);
+  await prisma.terminalSession.delete({ where: { id } });
+  return true;
+}
+
+export async function updateSessionActivity(id: string): Promise<void> {
+  await prisma.terminalSession.update({
+    where: { id },
+    data: { lastActivity: new Date(), updatedAt: new Date() },
+  }).catch(() => {});
+}
+
+export async function updateSessionWorkingDir(id: string, workingDir: string): Promise<void> {
+  await prisma.terminalSession.update({
+    where: { id },
+    data: { workingDir, updatedAt: new Date(), lastActivity: new Date() },
+  }).catch(() => {});
+}
+
+function toMs(val: unknown): number {
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === "number") return val;
+  if (typeof val === "string") {
+    const t = Date.parse(val);
+    return Number.isNaN(t) ? Date.now() : t;
+  }
+  return Date.now();
+}
+
+function mapDbSessionToTerminal(session: any): TerminalSession {
+  const entry = registry.get(session.id);
   return {
-    id: e.id, projectId: e.projectId, userId: e.userId, command: e.command, cwd: e.cwd,
-    pid: e.pid, status: e.status, exitCode: e.exitCode, startedAt: e.startedAt,
-    finishedAt: e.finishedAt, output: [...e.output], killed: e.killed,
+    id: session.id,
+    projectId: session.projectId,
+    userId: session.userId,
+    name: session.name,
+    status: entry?.status || session.status,
+    shell: session.shell,
+    workingDir: entry?.trackedCwd ?? session.workingDir,
+    pid: entry?.pid ?? session.pid ?? null,
+    processId: session.processId,
+    exitCode: entry?.exitCode ?? session.exitCode ?? null,
+    isActive: session.isActive,
+    cols: session.cols,
+    rows: session.rows,
+    createdAt: toMs(session.createdAt),
+    updatedAt: toMs(session.updatedAt),
+    lastActivity: toMs(session.lastActivity),
+    closedAt: session.closedAt ? toMs(session.closedAt) : null,
+    output: entry?.output ?? [],
   };
+}
+
+// ---------------------------------------------------------------------------
+// Command execution
+// ---------------------------------------------------------------------------
+
+export interface SpawnResult {
+  id: string;
+  pid: number | null;
+  processId: string; // kilo-runtime process ID
+  cwd: string;
+  shell: string;
+  mode: "docker" | "local";
+  output?: string;
+  stderr?: string;
+  exitCode?: number;
+  status?: string;
 }
 
 export async function spawnTerminalCommand(
-  projectId: string,
+  sessionId: string,
   userId: string,
   command: string,
-  dir: string,
-): Promise<{ id: string; pid: number | null; cwd: string; shell: string }> {
-  let shell: { bin: string; argsFor: (c: string) => string[]; label: string } | null = null;
-  if (isLocalTerminalEnabled()) {
-    shell = await resolveLocalShell();
+  projectId: string
+): Promise<SpawnResult> {
+  const session = await getTerminalSession(sessionId, userId);
+  if (!session) throw new Error("Session not found");
+
+  // Security policy: reject forbidden commands
+  const policy = validateCommand(command);
+  if (!policy.allowed) {
+    await auditLog({
+      userId,
+      action: "terminal.command_rejected",
+      entityType: "terminalSession",
+      entityId: sessionId,
+      metadata: { command, reason: policy.reason },
+    });
+    throw new Error(`Command rejected: ${policy.reason}`);
   }
-  if (!shell) {
-    throw new Error("Local terminal is not enabled on this deployment (set MIMOX_TERMINAL_LOCAL=1).");
-  }
 
-  const id = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  const startedAt = Date.now();
-  const entry: ProcEntry = {
-    id, projectId, userId, command, cwd: dir, pid: null, status: "running", exitCode: null,
-    startedAt, finishedAt: null, output: [], killed: false, proc: null, listeners: new Set(),
-  };
-  registry.set(id, entry);
+  // Ensure workspace migration
+  await ensureWorkspaceMigration();
 
-  const shellLabel = shell.label;
-  const shellArgs = shell.argsFor(command);
+  const dockerAvailable = await isDockerAvailable();
 
+  // Resolve project root mirror directory (sandbox boundary).
+  // Terminal cannot escape this directory.
+  let projectRoot: string;
   try {
-    const proc = spawn(shell.bin, shellArgs, {
-      cwd: dir,
-      env: { ...process.env, MIMOX_TERMINAL: "local" },
+    projectRoot = projectMirrorDir(projectId);
+    await fs.promises.mkdir(projectRoot, { recursive: true });
+  } catch {
+    throw new Error("Unable to resolve project workspace directory");
+  }
+
+  // If Docker is available, use isolated container execution (unchanged behavior).
+  if (dockerAvailable) {
+    return await withProjectExecLock(projectId, async () => {
+      const dir = await syncDbToDisk(projectId);
+      const result = await dockerRun(dir, command, sessionId, userId, projectId);
+      
+      await auditLog({
+        userId,
+        action: "terminal.command_executed",
+        entityType: "terminalSession",
+        entityId: sessionId,
+        metadata: { command, mode: "docker", sandbox: TERMINAL_IMAGE() },
+      });
+      return result;
+    });
+  }
+
+  // Local fallback: only if explicitly enabled
+  if (!isLocalTerminalEnabled()) {
+    logger.warn("terminal_sandbox_unavailable", { projectId, userId, sessionId });
+    throw new Error("Terminal sandbox is unavailable (Docker daemon not reachable). Set MIMOX_TERMINAL_LOCAL=1 for local execution on trusted deployments.");
+  }
+
+  return await withProjectExecLock(projectId, async () => {
+    const dir = await syncDbToDisk(projectId);
+
+    // Get or create the persistent registry entry for this session.
+    let entry = registry.get(sessionId);
+    if (!entry) {
+      // Session exists in DB but registry was lost (e.g. server restart).
+      // Rebuild entry from DB state.
+      const shell = await resolveLocalShell();
+      if (!shell) {
+        throw new Error("Local terminal is not enabled (set MIMOX_TERMINAL_LOCAL=1).");
+      }
+      entry = {
+        id: sessionId,
+        projectId,
+        userId,
+        name: session.name,
+        command: "",
+        cwd: dir,
+        pid: null,
+        status: session.status as TerminalStatus,
+        exitCode: session.exitCode ?? null,
+        startedAt: Date.now(),
+        finishedAt: null,
+        output: [],
+        killed: false,
+        proc: null,
+        listeners: new Set(),
+        containerId: null,
+        isActive: session.isActive,
+        cols: session.cols,
+        rows: session.rows,
+        createdAt: session.createdAt,
+        updatedAt: Date.now(),
+        lastActivity: session.lastActivity,
+        closedAt: session.closedAt,
+        shell: shell.label,
+        workingDir: session.workingDir,
+        processId: sessionId,
+        shellProc: null,
+        sessionEnv: new Map(),
+        trackedCwd: null,
+        projectRoot: dir,
+      };
+      registry.set(sessionId, entry);
+    }
+
+    // Initialize tracked state from DB if not yet loaded, and ensure it's a real path inside projectRoot.
+    if (!entry.trackedCwd || entry.trackedCwd === "/" || !resolveCdTarget(projectRoot, ".", projectRoot)) {
+      entry.trackedCwd = entry.workingDir && entry.workingDir !== "/" ? entry.workingDir : dir;
+    }
+    const rootNorm = path.resolve(projectRoot);
+    const cwdNorm = path.resolve(entry.trackedCwd);
+    const isWin = process.platform === "win32";
+    const insideRoot = isWin
+      ? cwdNorm.toLowerCase() === rootNorm.toLowerCase() || cwdNorm.toLowerCase().startsWith(rootNorm.toLowerCase() + path.sep)
+      : cwdNorm === rootNorm || cwdNorm.startsWith(rootNorm + path.sep);
+    if (!insideRoot) {
+      entry.trackedCwd = dir;
+    }
+    if (!entry.projectRoot) {
+      entry.projectRoot = dir;
+    }
+    if (!entry.sessionEnv) {
+      entry.sessionEnv = new Map();
+    }
+
+    const trimmed = command.trim();
+
+    // --- Built-in: pwd (no process spawn, returns current tracked cwd) ---
+    if (PWD_PATTERN.test(trimmed)) {
+      const cwd = entry.trackedCwd || dir;
+      pushOutput(entry, "stdout", cwd);
+      await updateTerminalSession(sessionId, userId, { status: "idle", workingDir: cwd });
+      return {
+        id: sessionId,
+        pid: entry.pid,
+        processId: sessionId,
+        cwd,
+        shell: entry.shell,
+        mode: "local",
+        output: cwd,
+        exitCode: 0,
+        status: "idle",
+      };
+    }
+
+    // --- Built-in: cd (change tracked directory, no process spawn) ---
+    const cdMatch = trimmed.match(CD_PATTERN);
+    if (cdMatch) {
+      const target = trimmed.slice(cdMatch[0].length).trim();
+      const newCwd = resolveCdTarget(entry.trackedCwd || dir, target, projectRoot);
+      if (!newCwd) {
+        const errMsg = `cd: cannot access '${target}': outside project workspace`;
+        pushOutput(entry, "stderr", errMsg);
+        await updateTerminalSession(sessionId, userId, { status: "idle" });
+        return {
+          id: sessionId,
+          pid: entry.pid,
+          processId: sessionId,
+          cwd: entry.trackedCwd || dir,
+          shell: entry.shell,
+          mode: "local",
+          stderr: errMsg,
+          exitCode: 1,
+          status: "idle",
+        };
+      }
+      entry.trackedCwd = newCwd;
+      entry.workingDir = newCwd;
+      entry.cwd = newCwd;
+      // No output for cd (like a real shell)
+      await updateTerminalSession(sessionId, userId, { status: "idle", workingDir: newCwd });
+      return {
+        id: sessionId,
+        pid: entry.pid,
+        processId: sessionId,
+        cwd: newCwd,
+        shell: entry.shell,
+        mode: "local",
+        output: "",
+        exitCode: 0,
+        status: "idle",
+      };
+    }
+
+    // --- Built-in: export VAR=value / set VAR=value (persist env in session) ---
+    const exportMatch = trimmed.match(EXPORT_PATTERN);
+    const setMatch = trimmed.match(SET_PATTERN);
+    if (exportMatch || setMatch) {
+      const kv = trimmed.slice((exportMatch ? exportMatch[0] : setMatch![0]).length).trim();
+      const eqIdx = kv.indexOf("=");
+      if (eqIdx > 0) {
+        const key = kv.slice(0, eqIdx).trim();
+        const value = kv.slice(eqIdx + 1).trim();
+        entry.sessionEnv.set(key, value);
+        pushOutput(entry, "stdout", "");
+      } else {
+        pushOutput(entry, "stderr", `export/set: expected VAR=value`);
+      }
+      await updateTerminalSession(sessionId, userId, { status: "idle" });
+      return {
+        id: sessionId,
+        pid: entry.pid,
+        processId: sessionId,
+        cwd: entry.trackedCwd || dir,
+        shell: entry.shell,
+        mode: "local",
+      };
+    }
+
+    // --- Regular command: run in persistent shell (shellProc kept alive across commands) ---
+    const shell = await resolveLocalShell();
+    if (!shell) {
+      throw new Error("Local terminal is not enabled (set MIMOX_TERMINAL_LOCAL=1).");
+    }
+
+    // Ensure a persistent shell process exists for this session.
+    if (!entry.shellProc || !isProcessAlive(entry.shellProc)) {
+      if (entry.shellProc) {
+        try { entry.shellProc.kill(); } catch {}
+        entry.shellProc = null;
+      }
+      const shellProc = spawn(shell.bin, [], {
+        cwd: entry.trackedCwd || dir,
+        env: { ...process.env, MIMOX_TERMINAL: "local", COLUMNS: String(entry.cols), LINES: String(entry.rows), NODE_ENV: process.env.NODE_ENV },
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      entry.shellProc = shellProc;
+      entry.pid = shellProc.pid ?? null;
+
+      shellProc.stdout?.on("data", (d) => {
+        const text = d.toString();
+        // Buffer output; command completion markers are parsed by the waiter.
+        pushOutput(entry, "stdout", text);
+      });
+      shellProc.stderr?.on("data", (d) => {
+        pushOutput(entry, "stderr", d.toString());
+      });
+      shellProc.on("error", (e) => {
+        pushOutput(entry, "stderr", `[terminal] persistent shell error: ${e.message}`);
+      });
+      shellProc.on("exit", (code) => {
+        entry.status = "exited";
+        entry.exitCode = typeof code === "number" ? code : 1;
+        entry.finishedAt = Date.now();
+        entry.shellProc = null;
+        pushOutput(entry, "stdout", `\n[terminal] persistent shell exited (code ${entry.exitCode})\n`);
+        entry.listeners.forEach((fn) => {
+          try { fn({ stream: "stdout", text: `\n[terminal] persistent shell exited (code ${entry.exitCode})\n` }); } catch {}
+        });
+        updateTerminalSession(sessionId, userId, { status: "exited", exitCode: entry.exitCode, pid: null }).catch(() => {});
+      });
+
+      // Update DB with PID
+      await updateTerminalSession(sessionId, userId, { pid: shellProc.pid ?? null, status: "idle" });
+    }
+
+    const shellProc = entry.shellProc!;
+    const startedAt = Date.now();
+    entry.command = command;
+    entry.status = "running";
+    entry.exitCode = null;
+    entry.startedAt = startedAt;
+    entry.finishedAt = null;
+
+    const isCmd = shell.label.startsWith("cmd");
+    const markerId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const fullCmd = isCmd
+      ? `${Array.from(entry.sessionEnv.entries()).map(([k, v]) => `set ${k}=${v}&`).join(" ")} ${command}\r\necho __MIMOX_END__ ${markerId} %ERRORLEVEL%\r\n`
+      : `${Array.from(entry.sessionEnv.entries()).map(([k, v]) => `export ${k}=${v};`).join(" ")} ${command}\necho "__MIMOX_END__ ${markerId} $?"\n`;
+
+    return new Promise<SpawnResult>((resolve, reject) => {
+      let stdoutBuf = "";
+      let stderrBuf = "";
+      let completed = false;
+      let httpResolved = false;
+
+      const finishCommand = (exitCode: number) => {
+        if (completed) return;
+        completed = true;
+        entry.status = "idle";
+        entry.exitCode = exitCode;
+        entry.finishedAt = Date.now();
+        entry.pid = shellProc.pid ?? null;
+
+        updateTerminalSession(sessionId, userId, {
+          status: "idle",
+          exitCode,
+          pid: shellProc.pid ?? null,
+          workingDir: entry.trackedCwd || dir,
+        }).catch(() => {});
+
+        syncDiskToDb(projectId, userId).catch(() => {});
+        entry.listeners.delete(onOutput);
+
+        for (const fn of entry.listeners) {
+          try { fn({ stream: "exit", text: String(exitCode) }); } catch {}
+        }
+
+        logger.info("terminal_spawned", { projectId, userId, id: sessionId, pid: shellProc.pid ?? null, command, cwd: entry.trackedCwd || dir });
+        void auditLog({
+          userId,
+          action: "terminal.command_executed",
+          entityType: "terminalSession",
+          entityId: sessionId,
+          metadata: { command, mode: "local", shell: shell.label },
+        });
+
+        if (!httpResolved) {
+          httpResolved = true;
+          clearTimeout(streamHandoffTimer);
+          resolve({
+            id: sessionId,
+            pid: shellProc.pid ?? null,
+            processId: sessionId,
+            cwd: entry.trackedCwd || dir,
+            shell: shell.label,
+            mode: "local",
+            exitCode,
+            status: "idle",
+          });
+        }
+      };
+
+      const onOutput = (chunk: { stream: "stdout" | "stderr" | "exit"; text: string }) => {
+        if (chunk.stream === "stderr") {
+          stderrBuf += chunk.text;
+          return;
+        }
+        if (chunk.stream !== "stdout") return;
+        stdoutBuf += chunk.text;
+        const marker = `__MIMOX_END__ ${markerId} `;
+        const idx = stdoutBuf.indexOf(marker);
+        if (idx >= 0) {
+          const afterMarker = stdoutBuf.slice(idx + marker.length);
+          const endIdx = afterMarker.indexOf("\n");
+          const codeStr = endIdx >= 0 ? afterMarker.slice(0, endIdx).trim() : afterMarker.trim();
+          const exitCode = parseInt(codeStr, 10) || 0;
+          finishCommand(exitCode);
+        }
+      };
+
+      entry.listeners.add(onOutput);
+
+      // If the command is still running after 350ms (e.g. npm run dev / npm install),
+      // return status: "running" immediately so the UI streams live output via SSE.
+      const streamHandoffTimer = setTimeout(() => {
+        if (!httpResolved && !completed) {
+          httpResolved = true;
+          resolve({
+            id: sessionId,
+            pid: shellProc.pid ?? null,
+            processId: sessionId,
+            cwd: entry.trackedCwd || dir,
+            shell: shell.label,
+            mode: "local",
+            status: "running",
+          });
+        }
+      }, 350);
+
+      const cleanupTimer = () => clearTimeout(streamHandoffTimer);
+
+      try {
+        shellProc.stdin?.write(fullCmd);
+      } catch (e) {
+        cleanupTimer();
+        entry.listeners.delete(onOutput);
+        entry.status = "error";
+        entry.exitCode = 1;
+        entry.finishedAt = Date.now();
+        entry.shellProc = null;
+        reject(new Error(`Failed to write to shell stdin: ${e instanceof Error ? e.message : String(e)}`));
+      }
+    });
+  });
+}
+
+/**
+ * Resolve a `cd` target path relative to the current working directory,
+ * ensuring the result stays inside the project root (sandbox boundary).
+ * Returns null if the target escapes the project root.
+ */
+function resolveCdTarget(currentCwd: string, target: string, projectRoot: string): string | null {
+  const rootResolved = path.resolve(projectRoot);
+  const baseCwd = !currentCwd || currentCwd === "/" ? rootResolved : path.resolve(currentCwd);
+
+  if (!target || target === "~" || target === "/") return rootResolved;
+
+  if (path.isAbsolute(target)) {
+    // Absolute paths are not allowed inside the sandbox; reject.
+    return null;
+  }
+
+  // Normalize and resolve relative to current cwd.
+  const resolved = path.resolve(baseCwd, target);
+
+  // Ensure the resolved path is within the project root (case-insensitive on Windows).
+  const isWin = process.platform === "win32";
+  const cmpResolved = isWin ? resolved.toLowerCase() : resolved;
+  const cmpRoot = isWin ? rootResolved.toLowerCase() : rootResolved;
+  if (!cmpResolved.startsWith(cmpRoot + path.sep) && cmpResolved !== cmpRoot) {
+    return null;
+  }
+
+  return resolved;
+}
+
+async function dockerRun(
+  mountDir: string,
+  command: string,
+  sessionId: string,
+  userId: string,
+  projectId: string
+): Promise<SpawnResult> {
+  const limits = defaultResourceLimits();
+  const containerName = `mimox-term-${sessionId.slice(0, 12)}`;
+
+  return new Promise((resolve, reject) => {
+    const args = [
+      "run", "--rm",
+      "--name", containerName,
+      "--network", "none",
+      "--memory", `${limits.maxMemoryMb}m`,
+      "--cpus", String(limits.maxCpuCores),
+      "--pids-limit", String(limits.maxProcesses),
+      "--read-only",
+      "--tmpfs", "/tmp:noexec,nosuid,size=64m",
+      "-v", `${mountDir}:/work:rw`,
+      "-w", "/work",
+      TERMINAL_IMAGE(),
+      "sh", "-c", command,
+    ];
+
+    const proc = spawn("docker", args, {
+      env: { ...process.env },
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
-      // Do NOT pass shell: true here — shell.bin is already the real shell
-      // binary (cmd.exe, bash.exe, etc.) and shellArgs already contains the
-      // command. Passing shell=true would double-wrap it.
     });
-    entry.proc = proc;
-    entry.pid = proc.pid ?? null;
 
-    const finish = (code: number | null, killed: boolean) => {
-      if (entry.status === "exited" || entry.status === "killed") return;
-      entry.status = killed ? "killed" : "exited";
-      entry.exitCode = code ?? (killed ? -1 : 1);
-      entry.finishedAt = Date.now();
-      entry.killed = killed;
-      try { proc.stdout?.removeAllListeners("data"); } catch {}
-      try { proc.stderr?.removeAllListeners("data"); } catch {}
-      try { proc.removeAllListeners("exit"); } catch {}
-      try { proc.removeAllListeners("error"); } catch {}
-      // Notify listeners of exit so SSE streams can close.
-      const exitChunk = { stream: "stdout" as const, text: `\n[terminal] process exited (code ${entry.exitCode}${killed ? " — killed" : ""})\n` };
-      for (const fn of entry.listeners) {
-        try { fn(exitChunk); } catch {}
-      }
-      entry.listeners.clear();
+    const entry: ProcEntry = {
+      id: sessionId,
+      projectId,
+      userId,
+      name: null,
+      command,
+      cwd: mountDir,
+      pid: proc.pid ?? null,
+      status: "running",
+      exitCode: null,
+      startedAt: Date.now(),
+      finishedAt: null,
+      output: [],
+      killed: false,
+      proc,
+      listeners: new Set(),
+      containerId: containerName,
+      isActive: true,
+      cols: 80,
+      rows: 24,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      lastActivity: Date.now(),
+      closedAt: null,
+      shell: "docker",
+      workingDir: "/work",
+      processId: sessionId,
     };
+    registry.set(sessionId, entry);
 
     proc.stdout?.on("data", (d) => pushOutput(entry, "stdout", d.toString()));
     proc.stderr?.on("data", (d) => pushOutput(entry, "stderr", d.toString()));
     proc.on("error", (e) => {
-      pushOutput(entry, "stderr", `[terminal] failed to start shell: ${e.message}`);
-      finish(1, false);
+      pushOutput(entry, "stderr", `[docker] failed to start: ${e.message}`);
+      entry.status = "error";
+      entry.exitCode = 1;
+      entry.finishedAt = Date.now();
+      entry.listeners.clear();
+      reject(new Error(`Docker execution failed: ${e.message}`));
     });
-    proc.on("exit", (code) => finish(typeof code === "number" ? code : 1, false));
-  } catch (e: any) {
-    entry.status = "error";
-    entry.exitCode = 1;
-    entry.finishedAt = Date.now();
-    pushOutput(entry, "stderr", `[terminal] failed to start shell: ${e?.message || "spawn error"}`);
-    entry.listeners.clear();
-    logger.error("terminal_spawn_failed", { projectId, userId, id, command, shell: shellLabel, cwd: dir, error: e?.message });
-  }
-
-  logger.info("terminal_spawned", { projectId, userId, id, pid: entry.pid, command, shell: shellLabel, cwd: dir });
-  return { id, pid: entry.pid, cwd: dir, shell: shellLabel };
+    proc.on("exit", (code) => {
+      entry.status = code === 0 ? "exited" : "exited";
+      entry.exitCode = typeof code === "number" ? code : 1;
+      entry.finishedAt = Date.now();
+      try { proc.stdout?.removeAllListeners("data"); } catch {}
+      try { proc.stderr?.removeAllListeners("data"); } catch {}
+      try { proc.removeAllListeners("exit"); } catch {}
+      try { proc.removeAllListeners("error"); } catch {}
+      const exitChunk = { stream: "stdout" as const, text: `\n[terminal] process exited (code ${entry.exitCode})\n` };
+      for (const fn of entry.listeners) {
+        try { fn(exitChunk); } catch {}
+      }
+      entry.listeners.clear();
+      resolve({
+        id: sessionId,
+        pid: proc.pid ?? null,
+        processId: sessionId,
+        cwd: mountDir,
+        shell: "docker",
+        mode: "docker",
+      });
+    });
+  });
 }
 
-export async function killTerminalProcess(id: string): Promise<boolean> {
-  const entry = registry.get(id);
-  if (!entry) return false;
-  if (entry.status === "exited" || entry.status === "killed" || entry.status === "error") return true;
-  const proc = entry.proc;
-  if (proc && proc.pid) {
-    await killProcessTree(proc);
-  } else {
-    try { proc?.kill(); } catch {}
+// ---------------------------------------------------------------------------
+// Process control
+// ---------------------------------------------------------------------------
+
+export async function killTerminalSession(sessionId: string, userId: string): Promise<boolean> {
+  const session = await getTerminalSession(sessionId, userId);
+  if (!session) return false;
+
+  const entry = registry.get(sessionId);
+  if (entry) {
+    // Kill the persistent shell process if it exists.
+    if (entry.shellProc && entry.shellProc.pid) {
+      await killProcessTree(entry.shellProc);
+    }
+    if (entry.proc && entry.proc.pid) {
+      await killProcessTree(entry.proc);
+    } else if (entry.containerId) {
+      // Kill docker container
+      try { execFileSync("docker", ["kill", entry.containerId], { windowsHide: true, timeout: 5000 }); } catch {}
+    }
+    entry.killed = true;
+  } else if (session.processId) {
+    // Try kilo-runtime process
+    await killTrackedProcessAsync(session.processId);
   }
-  entry.killed = true;
+
+  await updateTerminalSession(sessionId, userId, { status: "killed", exitCode: -1 });
   return true;
 }
 
-export function killTerminalProcessSync(id: string): boolean {
-  const entry = registry.get(id);
+export async function sendTerminalInput(sessionId: string, userId: string, input: string): Promise<boolean> {
+  const entry = registry.get(sessionId);
   if (!entry) return false;
-  if (entry.status === "exited" || entry.status === "killed" || entry.status === "error") return true;
-  const proc = entry.proc;
-  if (proc && proc.pid) {
-    killProcessTreeSync(proc);
-  } else {
-    try { proc?.kill(); } catch {}
+  if (entry.status !== "running" && entry.status !== "idle") return false;
+
+  // Send to persistent shell stdin if available, otherwise to current proc stdin.
+  const target = entry.shellProc?.stdin ?? entry.proc?.stdin;
+  if (!target) return false;
+
+  try {
+    target.write(input);
+    return true;
+  } catch {
+    return false;
   }
-  entry.killed = true;
-  return true;
 }
 
-export function stopAllTerminals() {
-  for (const entry of registry.values()) {
-    if (entry.status === "running" && entry.proc) {
-      killProcessTreeSync(entry.proc);
+export async function resizeTerminalSession(sessionId: string, userId: string, cols: number, rows: number): Promise<boolean> {
+  const session = await getTerminalSession(sessionId, userId);
+  if (!session) return false;
+
+  const entry = registry.get(sessionId);
+  if (entry) {
+    entry.cols = cols;
+    entry.rows = rows;
+    if (entry.proc) {
+      // Send SIGWINCH equivalent - on Windows this is limited
+      try { entry.proc.kill("SIGWINCH"); } catch {}
     }
   }
-  registry.clear();
+
+  await updateTerminalSession(sessionId, userId, { cols, rows });
+  return true;
 }
 
-export async function stopAllTerminalsAsync(): Promise<void> {
-  await Promise.all(
-    [...registry.values()].map(async (entry) => {
-      if (entry.status === "running" && entry.proc) {
-        await killProcessTree(entry.proc as unknown as ChildProcess);
-      }
-    }),
-  );
-  registry.clear();
+export async function clearTerminalOutput(sessionId: string): Promise<void> {
+  const entry = registry.get(sessionId);
+  if (entry) {
+    entry.output = [];
+  }
 }
 
-// Subscribe to live output chunks for a process. Returns an unsubscribe.
+// ---------------------------------------------------------------------------
+// Output streaming (SSE)
+// ---------------------------------------------------------------------------
+
 export function subscribeTerminalOutput(
-  id: string,
-  onChunk: (chunk: { stream: "stdout" | "stderr"; text: string }) => void,
+  sessionId: string,
+  onChunk: (chunk: { stream: "stdout" | "stderr" | "exit"; text: string }) => void,
 ): (() => void) | null {
-  const entry = registry.get(id);
+  const entry = registry.get(sessionId);
   if (!entry) return null;
   entry.listeners.add(onChunk);
   return () => { entry.listeners.delete(onChunk); };
 }
 
-export function drainTerminalOutput(id: string): string[] {
-  const entry = registry.get(id);
+export function drainTerminalOutput(sessionId: string): string[] {
+  const entry = registry.get(sessionId);
   if (!entry) return [];
   return [...entry.output];
+}
+
+export function getTerminalProcess(sessionId: string): TerminalProcessInfo | undefined {
+  const entry = registry.get(sessionId);
+  if (!entry) return undefined;
+  return {
+    id: entry.id,
+    projectId: entry.projectId,
+    userId: entry.userId,
+    name: entry.name,
+    command: entry.command,
+    cwd: entry.cwd,
+    pid: entry.pid,
+    status: entry.status,
+    exitCode: entry.exitCode,
+    startedAt: entry.startedAt,
+    finishedAt: entry.finishedAt,
+    output: [...entry.output],
+    killed: entry.killed,
+    shell: entry.shell,
+    workingDir: entry.workingDir,
+    isActive: entry.isActive,
+    cols: entry.cols,
+    rows: entry.rows,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    lastActivity: entry.lastActivity,
+    closedAt: entry.closedAt,
+    containerId: entry.containerId,
+    processId: entry.processId,
+  };
+}
+
+export function listTerminalProcesses(projectId?: string): TerminalProcessInfo[] {
+  const out: TerminalProcessInfo[] = [];
+  for (const entry of registry.values()) {
+    if (projectId && entry.projectId !== projectId) continue;
+    out.push({
+      id: entry.id,
+      projectId: entry.projectId,
+      userId: entry.userId,
+      name: entry.name,
+      command: entry.command,
+      cwd: entry.cwd,
+      pid: entry.pid,
+      status: entry.status,
+      exitCode: entry.exitCode,
+      startedAt: entry.startedAt,
+      finishedAt: entry.finishedAt,
+      output: [...entry.output],
+      killed: entry.killed,
+      shell: entry.shell,
+      workingDir: entry.workingDir,
+      isActive: entry.isActive,
+      cols: entry.cols,
+      rows: entry.rows,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      lastActivity: entry.lastActivity,
+      closedAt: entry.closedAt,
+      containerId: entry.containerId,
+      processId: entry.processId,
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Orphan / zombie reaping
+// ---------------------------------------------------------------------------
+
+export function reapOrphanedTerminals(): { reaped: number; terminalised: number; errors: string[] } {
+  const errors: string[] = [];
+  let reaped = 0;
+  let terminalised = 0;
+  const now = Date.now();
+  const ttl = Number(process.env.MIMOX_PROCESS_TTL_MS || "3600000");
+
+  for (const [id, entry] of registry) {
+    try {
+      if (entry.status === "exited" || entry.status === "killed" || entry.status === "error") {
+        if (entry.finishedAt && now - entry.finishedAt > ttl) {
+          registry.delete(id);
+          reaped++;
+        }
+        continue;
+      }
+
+      const proc = entry.proc;
+      if (proc && proc.exitCode !== null) {
+        entry.status = proc.killed ? "killed" : "exited";
+        entry.exitCode = proc.exitCode ?? (proc.killed ? -1 : 1);
+        entry.finishedAt = Date.now();
+        entry.killed = proc.killed;
+        try { proc.stdout?.removeAllListeners("data"); } catch {}
+        try { proc.stderr?.removeAllListeners("data"); } catch {}
+        try { proc.removeAllListeners("exit"); } catch {}
+        try { proc.removeAllListeners("error"); } catch {}
+        terminalised++;
+        continue;
+      }
+
+      if (proc && !isProcessAlive(proc)) {
+        entry.status = "exited";
+        entry.exitCode = proc.exitCode ?? null;
+        entry.finishedAt = Date.now();
+        try { proc.stdout?.removeAllListeners("data"); } catch {}
+        try { proc.stderr?.removeAllListeners("data"); } catch {}
+        try { proc.removeAllListeners("exit"); } catch {}
+        try { proc.removeAllListeners("error"); } catch {}
+        terminalised++;
+      }
+
+      // Also reap dead persistent shell processes.
+      const shellProc = entry.shellProc;
+      if (shellProc && shellProc.exitCode !== null) {
+        entry.shellProc = null;
+      } else if (shellProc && !isProcessAlive(shellProc)) {
+        entry.shellProc = null;
+      }
+    } catch (e: any) {
+      errors.push(`${id}: ${e?.message || String(e)}`);
+    }
+  }
+
+  return { reaped, terminalised, errors };
+}
+
+export function terminalCountOverLimit(): { over: boolean; count: number; limit: number } {
+  const limit = Number(process.env.MIMOX_MAX_TRACKED_TERMINALS || "200");
+  const count = registry.size;
+  return { over: count > limit, count, limit };
 }
 
 let cleanupRegistered = false;
 export function registerTerminalCleanupOnce() {
   if (cleanupRegistered) return;
   cleanupRegistered = true;
-  const killAll = () => stopAllTerminals();
+  const killAll = () => {
+    for (const entry of registry.values()) {
+      if (entry.status === "running") {
+        if (entry.shellProc) {
+          killProcessTreeSync(entry.shellProc);
+        }
+        if (entry.proc) {
+          killProcessTreeSync(entry.proc);
+        }
+      }
+    }
+    registry.clear();
+  };
   process.on("exit", killAll);
   process.on("SIGINT", killAll);
   process.on("SIGTERM", killAll);

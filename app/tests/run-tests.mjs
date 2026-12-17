@@ -18,6 +18,8 @@ execFileSync(
     "src/lib/project-index-core.ts",
     "src/lib/diff.ts",
     "src/lib/agent-activity.ts",
+    "src/lib/security.ts",
+    "src/lib/__mock_db__/index.ts",
     "--outDir",
     "tests/.build",
     "--rootDir",
@@ -35,7 +37,7 @@ execFileSync(
 
 const result = spawnSync(
   process.execPath,
-  ["--test", "tests/file-sync.test.mjs", "tests/preview-utils.test.mjs", "tests/agent-bus.test.mjs", "tests/agent-stream.test.mjs", "tests/project-index.test.mjs", "tests/diff.test.mjs", "tests/agent-activity.test.mjs"],
+  ["--test", "tests/file-sync.test.mjs", "tests/preview-utils.test.mjs", "tests/agent-bus.test.mjs", "tests/agent-stream.test.mjs", "tests/project-index.test.mjs", "tests/diff.test.mjs", "tests/agent-activity.test.mjs", "tests/security.test.mjs", "tests/database.test.mjs", "tests/database.postgres.test.mjs", "tests/backup.test.mjs"],
   { cwd: root, stdio: "inherit" }
 );
 

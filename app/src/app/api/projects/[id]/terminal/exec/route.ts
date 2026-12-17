@@ -15,6 +15,8 @@ import {
   drainProcessOutput,
   registerProcessCleanupOnce,
 } from "@/lib/kilo-runtime";
+import { validateCommand, defaultResourceLimits, isSandboxExecutionAllowed } from "@/lib/security";
+import { auditLog } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +39,6 @@ export const maxDuration = 120;
 // available on the host (see DEPLOYMENT.md); leave MIMOX_TERMINAL_LOCAL unset.
 
 const TERMINAL_IMAGE = () => process.env.MIMOX_TERMINAL_IMAGE || "node:20-alpine";
-const OUTPUT_LIMIT = 8192;
 
 let dockerCache: { at: number; ok: boolean } | null = null;
 
@@ -53,6 +54,8 @@ export async function isDockerAvailable(force = false): Promise<boolean> {
 }
 
 export function isLocalTerminalEnabled(): boolean {
+  // Local execution is NEVER allowed in production, regardless of env var.
+  if (process.env.NODE_ENV === "production") return false;
   const v = String(process.env.MIMOX_TERMINAL_LOCAL || "").trim().toLowerCase();
   return v === "1" || v === "true";
 }
@@ -118,6 +121,28 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!parsed.success) return error("Command is required (max 500 characters)", 400);
     const command = parsed.data.command;
 
+    // Security policy: reject forbidden commands and patterns before any
+    // execution path is considered.
+    const policy = validateCommand(command);
+    if (!policy.allowed) {
+      await auditLog({
+        userId: user.id,
+        action: "terminal.command_rejected",
+        entityType: "project",
+        entityId: projectId,
+        metadata: { command, reason: policy.reason },
+        ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
+        userAgent: req.headers.get("user-agent") ?? undefined,
+      }).catch(() => {});
+      return error(`Command rejected: ${policy.reason}`, 403);
+    }
+
+    // Production guard: local (host) execution is never allowed in production.
+    // Only Docker-backed sandbox execution may run in production.
+    if (process.env.NODE_ENV === "production" && !isSandboxExecutionAllowed()) {
+      return error("Terminal execution is unavailable in this production deployment.", 503);
+    }
+
     // Ensure workspace migration has run (move legacy mirrors out of app/).
     await ensureWorkspaceMigration();
 
@@ -126,7 +151,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       // Docker path: synchronous, capped (container isolated from host).
       return await withProjectExecLock(projectId, async () => {
         const dir = await syncDbToDisk(projectId);
-        return await dockerRun(dir, command, projectId, user.id);
+        const result = await dockerRun(dir, command, projectId, user.id);
+        await auditLog({
+          userId: user.id,
+          action: "terminal.command_executed",
+          entityType: "project",
+          entityId: projectId,
+          metadata: { command, mode: "docker", sandbox: TERMINAL_IMAGE() },
+          ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
+          userAgent: req.headers.get("user-agent") ?? undefined,
+        }).catch(() => {});
+        return result;
       });
     }
 
@@ -184,6 +219,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         shellLabel = "sh (local)";
       }
 
+      const limits = defaultResourceLimits();
+
       const spawned = spawnDetached(
         shellBin,
         shellArgs,
@@ -197,6 +234,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       );
 
       logger.info("terminal_exec_spawned", { projectId, userId: user.id, id: spawned.id, pid: spawned.pid, command, shell: shellLabel, cwd: dir });
+
+      await auditLog({
+        userId: user.id,
+        action: "terminal.command_executed",
+        entityType: "project",
+        entityId: projectId,
+        metadata: { command, shell: shellLabel, mode: "local", limits },
+        ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
+        userAgent: req.headers.get("user-agent") ?? undefined,
+      }).catch(() => {});
 
       return success({
         command,
@@ -221,24 +268,27 @@ async function dockerRun(
   projectId: string,
   userId: string,
 ): Promise<ReturnType<typeof success>> {
+  const limits = defaultResourceLimits();
   return new Promise((resolve) => {
     const args = [
       "run", "--rm",
       "--network", "none",
-      "--memory", "256m",
-      "--cpus", "0.5",
-      "--pids-limit", "128",
-      "-v", `${mountDir}:/work`,
+      "--memory", `${limits.maxMemoryMb}m`,
+      "--cpus", String(limits.maxCpuCores),
+      "--pids-limit", String(limits.maxProcesses),
+      "--read-only",
+      "--tmpfs", "/tmp:noexec,nosuid,size=64m",
+      "-v", `${mountDir}:/work:rw`,
       "-w", "/work",
       TERMINAL_IMAGE(),
       "sh", "-c", command,
     ];
-    execFile("docker", args, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err: any, stdout: string, stderr: string) => {
+    execFile("docker", args, { timeout: limits.maxDurationMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err: any, stdout: string, stderr: string) => {
       const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
       resolve(success({
         command,
-        stdout: String(stdout || "").slice(0, OUTPUT_LIMIT),
-        stderr: String(stderr || "").slice(0, OUTPUT_LIMIT),
+        stdout: String(stdout || "").slice(0, limits.maxOutputBytes),
+        stderr: String(stderr || "").slice(0, limits.maxOutputBytes),
         exitCode: code,
         filesChanged: [],
         sandbox: TERMINAL_IMAGE(),

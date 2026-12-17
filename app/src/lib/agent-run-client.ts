@@ -71,6 +71,7 @@ export async function streamAgentRun(opts: {
   projectId: string;
   prompt: string;
   conversationId?: string;
+  model?: string;
   signal: AbortSignal;
   onFrame: (ev: Frame) => void;
 }): Promise<AgentRunResult> {
@@ -82,7 +83,7 @@ export async function streamAgentRun(opts: {
     const res = await fetch(`/api/projects/${projectId}/kilo/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, ...(opts.conversationId ? { conversationId: opts.conversationId } : {}) }),
+      body: JSON.stringify({ prompt, model: opts.model, ...(opts.conversationId ? { conversationId: opts.conversationId } : {}) }),
       signal,
     });
     if (!res.ok) throw new Error(`kilo/run failed (${res.status})`);
@@ -100,7 +101,7 @@ export async function streamAgentRun(opts: {
   const res = await fetch(`/api/projects/${projectId}/ai/generate?stream=1`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, ...(opts.conversationId ? { conversationId: opts.conversationId } : {}) }),
+    body: JSON.stringify({ prompt, model: opts.model, ...(opts.conversationId ? { conversationId: opts.conversationId } : {}) }),
     signal,
   });
   if (!res.ok) {

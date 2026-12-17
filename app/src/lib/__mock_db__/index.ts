@@ -12,6 +12,7 @@ type Store = {
   projectFiles: any[];
   aiActivities: any[];
   workspaces: any[];
+  workspaceMembers: any[];
   projectMembers: any[];
   accounts: any[];
   sessions: any[];
@@ -21,6 +22,10 @@ type Store = {
   settings: any[];
   conversations: any[];
   chatMessages: any[];
+  kiloSessions: any[];
+  kiloSessionMessages: any[];
+  terminalSessions: any[];
+  idempotencyKeys: any[];
 };
 
 function loadStore(): Store {
@@ -30,6 +35,7 @@ function loadStore(): Store {
     projectFiles: [],
     aiActivities: [],
     workspaces: [],
+    workspaceMembers: [],
     projectMembers: [],
     accounts: [],
     sessions: [],
@@ -39,6 +45,10 @@ function loadStore(): Store {
     settings: [],
     conversations: [],
     chatMessages: [],
+    kiloSessions: [],
+    kiloSessionMessages: [],
+    terminalSessions: [],
+    idempotencyKeys: [],
   };
   try {
     if (fs.existsSync(STORE_FILE)) {
@@ -160,145 +170,270 @@ function applyOrderBy<T>(items: T[], orderBy: any): T[] {
   });
 }
 
+const MODEL_DEFAULTS: Record<string, any> = {
+  user: { role: "USER", tokenVersion: 0 },
+  project: { status: "IDLE", isPublic: false, isArchived: false },
+  projectFile: {
+    version: 1,
+    isBinary: false,
+    isDirectory: false,
+    isArchived: false,
+    size: 0,
+  },
+  account: {},
+  session: {},
+  verificationToken: {},
+  workspace: {},
+  workspaceMember: { role: "MEMBER" },
+  projectMember: { role: "MEMBER" },
+  aiActivity: { status: "PENDING" },
+  terminalSession: { status: "IDLE", shell: "bash", workingDir: "/" },
+  projectInvite: { role: "MEMBER", status: "PENDING" },
+  auditLog: {},
+  setting: {},
+  conversation: { title: "New conversation" },
+  chatMessage: {},
+  kiloSession: { status: "CREATED" },
+  kiloSessionMessage: {},
+};
+
+// Unique constraints mirrored from the Prisma schema (@unique / @@unique).
+const UNIQUE_CONSTRAINTS: Record<string, string[][]> = {
+  user: [["email"]],
+  account: [["provider", "providerAccountId"]],
+  session: [["sessionToken"]],
+  verificationToken: [["token"], ["identifier", "token"]],
+  workspace: [["slug"]],
+  workspaceMember: [["workspaceId", "userId"]],
+  projectMember: [["projectId", "userId"]],
+  projectFile: [["projectId", "path"]],
+  projectInvite: [["token"]],
+  setting: [["key"]],
+  idempotencyKey: [["key"]],
+};
+
+function argsOrEmpty(args: any): any {
+  return args || {};
+}
+
+function applyDefaults(model: string, data: any): any {
+  const defaults = MODEL_DEFAULTS[model] || {};
+  const out = { ...defaults, ...data };
+  for (const [key, value] of Object.entries(defaults)) {
+    if (out[key] === undefined || out[key] === null) out[key] = value;
+  }
+  return out;
+}
+
+class PrismaUniqueConstraintError extends Error {
+  readonly code = "P2002";
+  constructor(public readonly model: string, public readonly fields: string[]) {
+    super(
+      `Unique constraint violation on ${model}(${fields.join(", ")})`,
+    );
+    this.name = "PrismaUniqueConstraintError";
+  }
+}
+
+function enforceUnique(model: string, data: any): void {
+  const constraints = UNIQUE_CONSTRAINTS[model];
+  if (!constraints) return;
+  const storeKey: any = {
+    user: "users",
+    account: "accounts",
+    session: "sessions",
+    verificationToken: "verificationTokens",
+    workspace: "workspaces",
+    workspaceMember: "workspaceMembers",
+    projectMember: "projectMembers",
+    project: "projects",
+    projectFile: "projectFiles",
+    projectInvite: "projectInvites",
+    setting: "settings",
+    idempotencyKey: undefined, // handled inline via prisma.idempotencyKey
+    aiActivity: "aiActivities",
+    terminalSession: "terminalSessions",
+    auditLog: "auditLogs",
+    conversation: "conversations",
+    chatMessage: "chatMessages",
+    kiloSession: "kiloSessions",
+    kiloSessionMessage: "kiloSessionMessages",
+  }[model];
+  if (!storeKey) return;
+  const items = store[storeKey as keyof Store];
+  for (const fields of constraints) {
+    const exists = items.some(
+      (item: any) =>
+        fields.every((f) => data[f] !== undefined && data[f] !== null && item[f] === data[f]),
+    );
+    if (exists) {
+      throw new PrismaUniqueConstraintError(model, fields);
+    }
+  }
+}
+
 const mockTx = {
   user: {
-    create: (args: any) => {
+    create: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const data = applyDefaults("user", a.data || {});
+      enforceUnique("user", data);
       const id = cuid();
-      const user = { id, ...args.data, createdAt: new Date(), updatedAt: new Date() };
+      const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
       store.users.push(user);
       saveStore(store);
-      return user;
+      return applySelect(applyInclude(user, a.include), a.select);
     },
-    findUnique: (args: any) => {
-      const item = store.users.find((u) => u.id === args.where.id || u.email === args.where.email);
+    findUnique: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const item = store.users.find((u) => u.id === a.where?.id || u.email === a.where?.email);
       if (!item) return null;
-      return applySelect(applyInclude(item, args.include), args.select);
+      return applySelect(applyInclude(item, a.include), a.select);
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.users];
-      if (args.where) items = applyWhere(items, args.where);
-      if (args.orderBy) items = applyOrderBy(items, args.orderBy);
-      if (args.skip) items = items.slice(args.skip);
-      if (args.take) items = items.slice(0, args.take);
-      return items.map((i) => applySelect(applyInclude(i, args.include), args.select));
+      if (a.where) items = applyWhere(items, a.where);
+      if (a.orderBy) items = applyOrderBy(items, a.orderBy);
+      if (a.skip) items = items.slice(a.skip);
+      if (a.take) items = items.slice(0, a.take);
+      return items.map((i) => applySelect(applyInclude(i, a.include), a.select));
     },
-    update: (args: any) => {
-      const idx = store.users.findIndex((u) => u.id === args.where.id);
+    update: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const idx = store.users.findIndex((u) => u.id === a.where?.id);
       if (idx === -1) return null;
-      store.users[idx] = { ...store.users[idx], ...args.data, updatedAt: new Date() };
+      store.users[idx] = { ...store.users[idx], ...a.data, updatedAt: new Date() };
       saveStore(store);
-      return applySelect(applyInclude(store.users[idx], args.include), args.select);
+      return applySelect(applyInclude(store.users[idx], a.include), a.select);
     },
-    delete: (args: any) => {
-      const idx = store.users.findIndex((u) => u.id === args.where.id);
+    delete: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const idx = store.users.findIndex((u) => u.id === a.where?.id);
       if (idx === -1) return null;
       const removed = store.users.splice(idx, 1)[0];
       saveStore(store);
       return removed;
     },
-    count: (args: any) => {
+    count: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.users];
-      if (args.where) items = applyWhere(items, args.where);
+      if (a.where) items = applyWhere(items, a.where);
       return items.length;
     },
   },
   project: {
-    create: (args: any) => {
+    create: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const data = applyDefaults("project", a.data || {});
       const id = cuid();
-      const project = { id, ...args.data, createdAt: new Date(), updatedAt: new Date() };
+      const project = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
       store.projects.push(project);
       saveStore(store);
       return project;
     },
-    findFirst: (args: any) => {
+    findFirst: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.projects];
-      if (args.where) items = applyWhere(items, args.where);
-      if (args.orderBy) items = applyOrderBy(items, args.orderBy);
+      if (a.where) items = applyWhere(items, a.where);
+      if (a.orderBy) items = applyOrderBy(items, a.orderBy);
       const item = items[0];
       if (!item) return null;
-      return applySelect(applyInclude(item, args.include), args.select);
+      return applySelect(applyInclude(item, a.include), a.select);
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.projects];
-      if (args.where) items = applyWhere(items, args.where);
-      if (args.orderBy) items = applyOrderBy(items, args.orderBy);
-      if (args.skip) items = items.slice(args.skip);
-      if (args.take) items = items.slice(0, args.take);
-      return items.map((i) => applySelect(applyInclude(i, args.include), args.select));
+      if (a.where) items = applyWhere(items, a.where);
+      if (a.orderBy) items = applyOrderBy(items, a.orderBy);
+      if (a.skip) items = items.slice(a.skip);
+      if (a.take) items = items.slice(0, a.take);
+      return items.map((i) => applySelect(applyInclude(i, a.include), a.select));
     },
-    update: (args: any) => {
-      const idx = store.projects.findIndex((p) => p.id === args.where.id);
+    update: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const idx = store.projects.findIndex((p) => p.id === a.where?.id);
       if (idx === -1) return null;
-      store.projects[idx] = { ...store.projects[idx], ...args.data, updatedAt: new Date() };
+      store.projects[idx] = { ...store.projects[idx], ...a.data, updatedAt: new Date() };
       saveStore(store);
-      return applySelect(applyInclude(store.projects[idx], args.include), args.select);
+      return applySelect(applyInclude(store.projects[idx], a.include), a.select);
     },
-    delete: (args: any) => {
-      const idx = store.projects.findIndex((p) => p.id === args.where.id);
+    delete: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const idx = store.projects.findIndex((p) => p.id === a.where?.id);
       if (idx === -1) return null;
       const removed = store.projects.splice(idx, 1)[0];
       saveStore(store);
       return removed;
     },
-    count: (args: any) => {
+    count: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.projects];
-      if (args.where) items = applyWhere(items, args.where);
+      if (a.where) items = applyWhere(items, a.where);
       return items.length;
     },
   },
   projectFile: {
-    create: (args: any) => {
+    create: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const data = applyDefaults("projectFile", a.data || {});
+      enforceUnique("projectFile", data);
       const id = cuid();
-      const file = { id, ...args.data, createdAt: new Date(), updatedAt: new Date() };
+      const file = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
       store.projectFiles.push(file);
       saveStore(store);
       return file;
     },
-    findFirst: (args: any) => {
+    findFirst: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.projectFiles];
-      if (args.where) items = applyWhere(items, args.where);
-      if (args.orderBy) items = applyOrderBy(items, args.orderBy);
+      if (a.where) items = applyWhere(items, a.where);
+      if (a.orderBy) items = applyOrderBy(items, a.orderBy);
       const item = items[0];
       if (!item) return null;
-      return applySelect(applyInclude(item, args.include), args.select);
+      return applySelect(applyInclude(item, a.include), a.select);
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.projectFiles];
-      if (args.where) items = applyWhere(items, args.where);
-      if (args.orderBy) items = applyOrderBy(items, args.orderBy);
-      if (args.skip) items = items.slice(args.skip);
-      if (args.take) items = items.slice(0, args.take);
-      return items.map((i) => applySelect(applyInclude(i, args.include), args.select));
+      if (a.where) items = applyWhere(items, a.where);
+      if (a.orderBy) items = applyOrderBy(items, a.orderBy);
+      if (a.skip) items = items.slice(a.skip);
+      if (a.take) items = items.slice(0, a.take);
+      return items.map((i) => applySelect(applyInclude(i, a.include), a.select));
     },
-    update: (args: any) => {
-      const idx = store.projectFiles.findIndex((f) => f.id === args.where.id);
+    update: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const idx = store.projectFiles.findIndex((f) => f.id === a.where?.id);
       if (idx === -1) return null;
-      store.projectFiles[idx] = { ...store.projectFiles[idx], ...args.data, updatedAt: new Date() };
+      store.projectFiles[idx] = { ...store.projectFiles[idx], ...a.data, updatedAt: new Date() };
       saveStore(store);
-      return applySelect(applyInclude(store.projectFiles[idx], args.include), args.select);
+      return applySelect(applyInclude(store.projectFiles[idx], a.include), a.select);
     },
-    delete: (args: any) => {
-      const idx = store.projectFiles.findIndex((f) => f.id === args.where.id);
+    delete: async (args: any) => {
+      const a = argsOrEmpty(args);
+      const idx = store.projectFiles.findIndex((f) => f.id === a.where?.id);
       if (idx === -1) return null;
       const removed = store.projectFiles.splice(idx, 1)[0];
       saveStore(store);
       return removed;
     },
-    count: (args: any) => {
+    count: async (args: any) => {
+      const a = argsOrEmpty(args);
       let items = [...store.projectFiles];
-      if (args.where) items = applyWhere(items, args.where);
+      if (a.where) items = applyWhere(items, a.where);
       return items.length;
     },
   },
   aIActivity: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const id = cuid();
       const activity = { id, ...args.data, createdAt: new Date() };
       store.aiActivities.push(activity);
       saveStore(store);
       return activity;
     },
-    findFirst: (args: any) => {
+    findFirst: async (args: any) => {
       let items = [...store.aiActivities];
       if (args.where) items = applyWhere(items, args.where);
       if (args.orderBy) items = applyOrderBy(items, args.orderBy);
@@ -306,7 +441,7 @@ const mockTx = {
       if (!item) return null;
       return applySelect(applyInclude(item, args.include), args.select);
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.aiActivities];
       if (args.where) items = applyWhere(items, args.where);
       if (args.orderBy) items = applyOrderBy(items, args.orderBy);
@@ -314,93 +449,93 @@ const mockTx = {
       if (args.take) items = items.slice(0, args.take);
       return items.map((i) => applySelect(applyInclude(i, args.include), args.select));
     },
-    update: (args: any) => {
+    update: async (args: any) => {
       const idx = store.aiActivities.findIndex((a) => a.id === args.where.id);
       if (idx === -1) return null;
       store.aiActivities[idx] = { ...store.aiActivities[idx], ...args.data };
       saveStore(store);
       return applySelect(applyInclude(store.aiActivities[idx], args.include), args.select);
     },
-    count: (args: any) => {
+    count: async (args: any) => {
       let items = [...store.aiActivities];
       if (args.where) items = applyWhere(items, args.where);
       return items.length;
     },
   },
   workspace: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const id = cuid();
       const ws = { id, ...args.data, createdAt: new Date(), updatedAt: new Date() };
       store.workspaces.push(ws);
       saveStore(store);
       return ws;
     },
-    findFirst: (args: any) => {
+    findFirst: async (args: any) => {
       let items = [...store.workspaces];
       if (args.where) items = applyWhere(items, args.where);
       const item = items[0];
       if (!item) return null;
       return applySelect(applyInclude(item, args.include), args.select);
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.workspaces];
       if (args.where) items = applyWhere(items, args.where);
       return items.map((i) => applySelect(applyInclude(i, args.include), args.select));
     },
   },
   projectMember: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const id = cuid();
       const m = { id, ...args.data, joinedAt: new Date() };
       store.projectMembers.push(m);
       saveStore(store);
       return m;
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.projectMembers];
       if (args.where) items = applyWhere(items, args.where);
       return items.map((i) => applySelect(applyInclude(i, args.include), args.select));
     },
   },
   account: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const id = cuid();
       const acc = { id, ...args.data };
       store.accounts.push(acc);
       saveStore(store);
       return acc;
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.accounts];
       if (args.where) items = applyWhere(items, args.where);
       return items;
     },
   },
   session: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const id = cuid();
       const s = { id, ...args.data };
       store.sessions.push(s);
       saveStore(store);
       return s;
     },
-    findUnique: (args: any) => {
+    findUnique: async (args: any) => {
       return store.sessions.find((s) => s.sessionToken === args.where.sessionToken) || null;
     },
-    delete: (args: any) => {
+    delete: async (args: any) => {
       const idx = store.sessions.findIndex((s) => s.sessionToken === args.where.sessionToken);
       if (idx === -1) return null;
       return store.sessions.splice(idx, 1)[0];
     },
   },
   verificationToken: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const vt = { ...args.data };
       store.verificationTokens.push(vt);
       saveStore(store);
       return vt;
     },
-    findFirst: (args: any) => {
+    findFirst: async (args: any) => {
       const items = args?.where
         ? store.verificationTokens.filter((t: any) =>
             Object.entries(args.where).every(([k, v]: any) => t[k] === v)
@@ -408,7 +543,7 @@ const mockTx = {
         : store.verificationTokens;
       return items[0] || null;
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.verificationTokens];
       if (args?.where) {
         items = items.filter((t: any) =>
@@ -417,7 +552,7 @@ const mockTx = {
       }
       return items;
     },
-    delete: (args: any) => {
+    delete: async (args: any) => {
       const idx = store.verificationTokens.findIndex(
         (t: any) => args.where?.token && t.token === args.where.token
       );
@@ -437,20 +572,20 @@ const mockTx = {
     },
   },
   conversation: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const c = { id: cuid(), createdAt: new Date(), updatedAt: new Date(), ...args.data };
       store.conversations.push(c);
       saveStore(store);
       return c;
     },
-    findFirst: (args: any) => {
+    findFirst: async (args: any) => {
       let items = [...store.conversations];
       if (args?.where) items = items.filter((c: any) => Object.entries(args.where).every(([k, v]: any) => c[k] === v));
       const item = items[0];
       if (!item) return null;
       return applySelect(applyInclude(item, args?.include), args?.select);
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.conversations];
       if (args?.where) items = items.filter((c: any) => Object.entries(args.where).every(([k, v]: any) => c[k] === v));
       if (args?.orderBy) {
@@ -462,7 +597,7 @@ const mockTx = {
       }
       return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
     },
-    update: (args: any) => {
+    update: async (args: any) => {
       const idx = store.conversations.findIndex((c: any) => c.id === args.where.id);
       if (idx === -1) return null;
       store.conversations[idx] = { ...store.conversations[idx], ...args.data, updatedAt: new Date() };
@@ -471,13 +606,13 @@ const mockTx = {
     },
   },
   chatMessage: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const m = { id: cuid(), createdAt: new Date(), ...args.data };
       store.chatMessages.push(m);
       saveStore(store);
       return m;
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.chatMessages];
       if (args?.where) items = items.filter((m: any) => Object.entries(args.where).every(([k, v]: any) => m[k] === v));
       if (args?.orderBy) {
@@ -489,20 +624,20 @@ const mockTx = {
       }
       return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
     },
-    count: (args: any) => {
+    count: async (args: any) => {
       let items = [...store.chatMessages];
       if (args?.where) items = items.filter((m: any) => Object.entries(args.where).every(([k, v]: any) => m[k] === v));
       return items.length;
     },
   },
   auditLog: {
-    create: (args: any) => {
+    create: async (args: any) => {
       const entry = { id: cuid(), createdAt: new Date(), ...args.data };
       store.auditLogs.push(entry);
       saveStore(store);
       return entry;
     },
-    findMany: (args: any) => {
+    findMany: async (args: any) => {
       let items = [...store.auditLogs];
       if (args?.where) items = items.filter((l: any) => Object.entries(args.where).every(([k, v]: any) => l[k] === v));
       if (args?.orderBy) {
@@ -516,9 +651,209 @@ const mockTx = {
       if (args?.take) items = items.slice(0, args.take);
       return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
     },
-    count: (args: any) => {
+    count: async (args: any) => {
       let items = [...store.auditLogs];
       if (args?.where) items = items.filter((l: any) => Object.entries(args.where).every(([k, v]: any) => l[k] === v));
+      return items.length;
+    },
+  },
+  workspaceMember: {
+    create: async (args: any) => {
+      const id = cuid();
+      const m = { id, ...args.data, joinedAt: new Date() };
+      store.workspaceMembers.push(m);
+      saveStore(store);
+      return m;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.workspaceMembers];
+      if (args?.where) items = items.filter((m: any) => Object.entries(args.where).every(([k, v]: any) => m[k] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    count: async (args: any) => {
+      let items = [...store.workspaceMembers];
+      if (args?.where) items = items.filter((m: any) => Object.entries(args.where).every(([k, v]: any) => m[k] === v));
+      return items.length;
+    },
+  },
+  terminalSession: {
+    create: async (args: any) => {
+      const id = cuid();
+      const s = { id, ...args.data, createdAt: new Date(), updatedAt: new Date(), lastActivity: new Date() };
+      store.terminalSessions.push(s);
+      saveStore(store);
+      return s;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.terminalSessions];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    findFirst: async (args: any) => {
+      let items = [...store.terminalSessions];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items[0] || null;
+    },
+    update: async (args: any) => {
+      const idx = store.terminalSessions.findIndex((s: any) => s.id === args.where.id);
+      if (idx === -1) return null;
+      store.terminalSessions[idx] = { ...store.terminalSessions[idx], ...args.data, updatedAt: new Date() };
+      saveStore(store);
+      return store.terminalSessions[idx];
+    },
+    count: async (args: any) => {
+      let items = [...store.terminalSessions];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items.length;
+    },
+  },
+  projectInvite: {
+    create: async (args: any) => {
+      const id = cuid();
+      const inv = { id, ...args.data, createdAt: new Date() };
+      store.projectInvites.push(inv);
+      saveStore(store);
+      return inv;
+    },
+    findFirst: async (args: any) => {
+      let items = [...store.projectInvites];
+      if (args?.where) items = items.filter((i: any) => Object.entries(args.where).every(([k, v]: any) => i[k] === v));
+      return items[0] || null;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.projectInvites];
+      if (args?.where) items = items.filter((i: any) => Object.entries(args.where).every(([k, v]: any) => i[k] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    update: async (args: any) => {
+      const idx = store.projectInvites.findIndex((i: any) => i.id === args.where.id);
+      if (idx === -1) return null;
+      store.projectInvites[idx] = { ...store.projectInvites[idx], ...args.data };
+      saveStore(store);
+      return store.projectInvites[idx];
+    },
+    count: async (args: any) => {
+      let items = [...store.projectInvites];
+      if (args?.where) items = items.filter((i: any) => Object.entries(args.where).every(([k, v]: any) => i[k] === v));
+      return items.length;
+    },
+  },
+  setting: {
+    create: async (args: any) => {
+      const id = cuid();
+      const s = { id, ...args.data, updatedAt: new Date() };
+      store.settings.push(s);
+      saveStore(store);
+      return s;
+    },
+    findFirst: async (args: any) => {
+      let items = [...store.settings];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items[0] || null;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.settings];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    update: async (args: any) => {
+      const idx = store.settings.findIndex((s: any) => s.id === args.where.id);
+      if (idx === -1) return null;
+      store.settings[idx] = { ...store.settings[idx], ...args.data, updatedAt: new Date() };
+      saveStore(store);
+      return store.settings[idx];
+    },
+    upsert: async (args: any) => {
+      const existing = store.settings.find((s: any) =>
+        Object.entries(args.where || {}).every(([k, v]: any) => s[k] === v),
+      );
+      if (existing) {
+        Object.assign(existing, args.update, { updatedAt: new Date() });
+        saveStore(store);
+        return existing;
+      }
+      const s = { id: cuid(), ...args.create, updatedAt: new Date() };
+      store.settings.push(s);
+      saveStore(store);
+      return s;
+    },
+    count: async (args: any) => {
+      let items = [...store.settings];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items.length;
+    },
+  },
+  idempotencyKey: {
+    create: async (args: any) => {
+      const id = cuid();
+      const k = { id, ...args.data, createdAt: new Date() };
+      store.idempotencyKeys.push(k);
+      saveStore(store);
+      return k;
+    },
+    findFirst: async (args: any) => {
+      let items = [...store.idempotencyKeys];
+      if (args?.where) items = items.filter((k: any) => Object.entries(args.where).every(([k2, v]: any) => k[k2] === v));
+      return items[0] || null;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.idempotencyKeys];
+      if (args?.where) items = items.filter((k: any) => Object.entries(args.where).every(([k2, v]: any) => k[k2] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    count: async (args: any) => {
+      let items = [...store.idempotencyKeys];
+      if (args?.where) items = items.filter((k: any) => Object.entries(args.where).every(([k2, v]: any) => k[k2] === v));
+      return items.length;
+    },
+  },
+  kiloSession: {
+    create: async (args: any) => {
+      const id = cuid();
+      const s = { id, ...args.data, createdAt: new Date(), updatedAt: new Date(), lastActivityAt: new Date() };
+      store.kiloSessions.push(s);
+      saveStore(store);
+      return s;
+    },
+    findFirst: async (args: any) => {
+      let items = [...store.kiloSessions];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items[0] || null;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.kiloSessions];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    update: async (args: any) => {
+      const idx = store.kiloSessions.findIndex((s: any) => s.id === args.where.id);
+      if (idx === -1) return null;
+      store.kiloSessions[idx] = { ...store.kiloSessions[idx], ...args.data, updatedAt: new Date() };
+      saveStore(store);
+      return store.kiloSessions[idx];
+    },
+    count: async (args: any) => {
+      let items = [...store.kiloSessions];
+      if (args?.where) items = items.filter((s: any) => Object.entries(args.where).every(([k, v]: any) => s[k] === v));
+      return items.length;
+    },
+  },
+  kiloSessionMessage: {
+    create: async (args: any) => {
+      const id = cuid();
+      const m = { id, ...args.data, createdAt: new Date() };
+      store.kiloSessionMessages.push(m);
+      saveStore(store);
+      return m;
+    },
+    findMany: async (args: any) => {
+      let items = [...store.kiloSessionMessages];
+      if (args?.where) items = items.filter((m: any) => Object.entries(args.where).every(([k, v]: any) => m[k] === v));
+      return items.map((i: any) => applySelect(applyInclude(i, args?.include), args?.select));
+    },
+    count: async (args: any) => {
+      let items = [...store.kiloSessionMessages];
+      if (args?.where) items = items.filter((m: any) => Object.entries(args.where).every(([k, v]: any) => m[k] === v));
       return items.length;
     },
   },
@@ -530,16 +865,40 @@ export const prisma = {
   projectFile: mockTx.projectFile,
   aIActivity: mockTx.aIActivity,
   workspace: mockTx.workspace,
+  workspaceMember: mockTx.workspaceMember,
   projectMember: mockTx.projectMember,
   account: mockTx.account,
   session: mockTx.session,
   verificationToken: mockTx.verificationToken,
+  projectInvite: mockTx.projectInvite,
+  setting: mockTx.setting,
+  idempotencyKey: mockTx.idempotencyKey,
+  auditLog: mockTx.auditLog,
   conversation: mockTx.conversation,
   chatMessage: mockTx.chatMessage,
-  auditLog: mockTx.auditLog,
+  kiloSession: mockTx.kiloSession,
+  kiloSessionMessage: mockTx.kiloSessionMessage,
+  terminalSession: mockTx.terminalSession,
   $disconnect: async () => {},
   $connect: async () => {},
-  $transaction: async (fn: any) => fn(mockTx),
+  $queryRaw: async () => [],
+  $queryRawUnsafe: async () => [],
+  $executeRaw: async () => 0,
+  $executeRawUnsafe: async () => 0,
+  $transaction: async <T>(fn: (tx: typeof mockTx) => Promise<T>): Promise<T> => {
+    // Snapshot the store before the transaction for rollback on failure.
+    const snapshot = JSON.parse(JSON.stringify(store));
+    try {
+      const result = await fn(mockTx);
+      saveStore(store);
+      return result;
+    } catch (e) {
+      // Rollback: restore the pre-transaction store state.
+      Object.assign(store, snapshot);
+      saveStore(store);
+      throw e;
+    }
+  },
 };
 
 export default prisma;

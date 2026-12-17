@@ -1,0 +1,51 @@
+databases:
+  - name: mimox-db
+    databaseName: mimox
+    user: mimox
+    plan: free
+
+services:
+  - type: keyvalue
+    name: mimox-redis
+    plan: free
+    ipAllowList: []
+
+  - type: web
+    name: mimox-builder-ai
+    runtime: docker
+    dockerfilePath: ./app/Dockerfile
+    dockerContext: ./app
+    plan: free
+    healthCheckPath: /api/health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_STORE
+        value: postgres
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mimox-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: mimox-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: NEXTAUTH_SECRET
+        generateValue: true
+      - key: NEXT_PUBLIC_APP_NAME
+        value: MIMOX BUILDER AI
+      - key: MIMOX_AGENT_MODEL
+        value: kilo-auto/free
+      - key: MIMOX_TERMINAL_CONTAINER_MODE
+        value: "1"
+      - key: NEXT_PUBLIC_ENABLE_WS
+        value: "true"
+      - key: NEXT_PUBLIC_ENABLE_TERMINAL
+        value: "true"
+      - key: KILO_API_KEY
+        sync: false
+      - key: KILO_CODE_API_KEY
+        sync: false

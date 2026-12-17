@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { assertCsrfOrigin } from "./lib/csrf";
+import { logger } from "./lib/logger";
+import { generateRequestId } from "./lib/request-id";
 
 // HS256 JWT helpers implemented on WebCrypto so verification/signing work in
 // the proxy (middleware) runtime, where `jsonwebtoken` is unavailable.
@@ -85,6 +87,53 @@ export async function signAccessJwtEdge(payload: { userId: string; email: string
   return `${signingInput}.${base64UrlEncode(new Uint8Array(signature))}`;
 }
 
+// Build a strict, per-request Content-Security-Policy using a nonce. The
+// nonce must be unique per request, so this is computed inside proxy() on
+// every page navigation (never statically in next.config, which would create
+// a conflicting second CSP header). Next.js reads the forwarded
+// `x-nonce`/CSP during SSR and applies the nonce to framework scripts,
+// inline scripts, and inline styles it renders.
+function buildCsp(nonce: string): string {
+  const isDev = process.env.NODE_ENV === "development";
+  // Production: strict nonce-based policy. No unsafe-eval, no unsafe-inline,
+  // no strict-dynamic (nonce alone is sufficient; strict-dynamic can be a
+  // bypass vector when combined with script injection).
+  // Development: Next.js/Turbopack HMR may inject inline scripts and styles
+  // that cannot all carry the request nonce, so unsafe-eval (HMR) and
+  // unsafe-inline (styles) are narrowly allowed in dev only.
+  const scriptEval = isDev ? " 'unsafe-eval'" : "";
+  const styleInline = isDev ? " 'unsafe-inline'" : "";
+  const localhostFrame = isDev ? " http://127.0.0.1:* ws://127.0.0.1:*" : "";
+  const localhostConnect = isDev ? " ws://127.0.0.1:* http://127.0.0.1:*" : "";
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}'${scriptEval}`,
+    `style-src 'self' 'nonce-${nonce}'${styleInline}`,
+    "img-src 'self' data: https:",
+    `connect-src 'self'${localhostConnect}`,
+    `frame-src 'self'${localhostFrame}`,
+    "object-src 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+  ].join("; ");
+}
+
+// Returns request headers carrying x-nonce + CSP (forwarded to Next.js SSR
+// so it can extract the nonce) and the CSP string to set on the response.
+function withCspHeaders(req: NextRequest, nonce: string): { headers: Headers; csp: string } {
+  const headers = new Headers(req.headers);
+  const csp = buildCsp(nonce);
+  headers.set("x-nonce", nonce);
+  headers.set("Content-Security-Policy", csp);
+  return { headers, csp };
+}
+
+function applyCsp(res: NextResponse, csp: string): NextResponse {
+  res.headers.set("Content-Security-Policy", csp);
+  return res;
+}
+
 export const config = {
   matcher: [
     "/",
@@ -121,14 +170,23 @@ async function resolveSession(req: NextRequest): Promise<{ refreshedToken: strin
   return { refreshedToken: null, valid: false };
 }
 
-function withRefreshedCookie(req: NextRequest, refreshedToken: string | null): NextResponse {
-  if (!refreshedToken) return NextResponse.next();
+function withRefreshedCookie(
+  req: NextRequest,
+  refreshedToken: string | null,
+  requestHeaders: Headers,
+  csp: string | null,
+): NextResponse {
+  if (!refreshedToken) {
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    if (csp) applyCsp(res, csp);
+    return res;
+  }
 
   // Propagate the fresh access token into the downstream request headers so
   // route handlers reading cookies() see the renewed token instead of the
   // expired one that triggered this refresh (otherwise the first API call
   // after the 15-minute access expiry fails with 401).
-  const headers = new Headers(req.headers);
+  const headers = new Headers(requestHeaders);
   const parts = (headers.get("cookie") ?? "")
     .split(";")
     .map((s) => s.trim())
@@ -144,6 +202,7 @@ function withRefreshedCookie(req: NextRequest, refreshedToken: string | null): N
     path: "/",
     maxAge: ACCESS_TTL_SECONDS,
   });
+  if (csp) applyCsp(res, csp);
   return res;
 }
 
@@ -151,8 +210,38 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const method = req.method;
 
+  // Per-request request ID: forwarded to downstream handlers/routes and echoed
+  // back to the client so every request can be traced through logs.
+  const requestId = generateRequestId();
+
+  // Generate a per-request nonce for page routes so Next.js can apply it to
+  // framework/inline scripts during SSR. API and static routes don't render
+  // HTML, so they skip the nonce (and CSP) entirely.
+  const isPageRoute = !pathname.startsWith("/api/") && !pathname.startsWith("/_next/");
+  let nonce: string | null = null;
+  let csp: string | null = null;
+  let requestHeaders: Headers;
+  if (isPageRoute) {
+    nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+    ({ headers: requestHeaders, csp } = withCspHeaders(req, nonce));
+  } else {
+    requestHeaders = new Headers(req.headers);
+  }
+  requestHeaders.set("x-request-id", requestId);
+
+  function withRequestId(res: NextResponse): NextResponse {
+    res.headers.set("x-request-id", requestId);
+    return res;
+  }
+
+  // Structured access log for API requests (no secrets/tokens in the log).
+  if (pathname.startsWith("/api/")) {
+    const hasSession = !!req.cookies.get("mimox_access")?.value;
+    logger.info("api_request", { requestId, method, path: pathname, session: hasSession });
+  }
+
   if (pathname === "/api/health") {
-    return NextResponse.next();
+    return withRequestId(NextResponse.next({ request: { headers: requestHeaders } }));
   }
 
   // CSRF: cookie-*dependent* mutating API requests must carry a matching Origin.
@@ -162,24 +251,26 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith("/api/") && /^(POST|PUT|PATCH|DELETE)$/.test(method ?? "") && !isAuthSessionCreate) {
     const csrf = assertCsrfOrigin(req);
     if (!csrf.ok) {
-      return NextResponse.json(
+      logger.warn("csrf_rejected", { requestId, method, path: pathname, reason: csrf.reason, origin: req.headers.get("origin") });
+      return withRequestId(NextResponse.json(
         { ok: false, error: "CSRF check failed: " + (csrf.reason ?? "rejected") },
         { status: 403 },
-      );
+      ));
     }
   }
 
   if (pathname.startsWith("/api/auth/")) {
-    return NextResponse.next();
+    return withRequestId(NextResponse.next({ request: { headers: requestHeaders } }));
   }
 
   const { refreshedToken, valid } = await resolveSession(req);
 
   if (pathname.startsWith("/api/")) {
     if (!valid) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      logger.warn("api_unauthorized", { requestId, method, path: pathname });
+      return withRequestId(NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 }));
     }
-    return withRefreshedCookie(req, refreshedToken);
+    return withRequestId(withRefreshedCookie(req, refreshedToken, requestHeaders, null));
   }
 
   const isProtected = PROTECTED_PREFIXES.some(
@@ -190,15 +281,16 @@ export async function proxy(req: NextRequest) {
 
   // Unauthenticated access to the app -> login (preserving the destination).
   if (isProtected && !valid) {
+    logger.warn("protected_route_unauthenticated", { requestId, path: pathname });
     const url = new URL("/login", req.url);
     url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
+    return withRequestId(NextResponse.redirect(url));
   }
 
   // Authenticated visitors skip public/auth pages and land in the dashboard.
   if ((isHome || isAuthPage) && valid) {
-    return NextResponse.redirect(new URL("/dashboard", req.url));
+    return withRequestId(NextResponse.redirect(new URL("/dashboard", req.url)));
   }
 
-  return withRefreshedCookie(req, refreshedToken);
+  return withRequestId(withRefreshedCookie(req, refreshedToken, requestHeaders, csp));
 }

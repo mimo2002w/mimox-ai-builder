@@ -50,5 +50,9 @@ USER nextjs
 
 EXPOSE 3200
 
+# Liveness probe: the container is alive when the standalone server answers.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+  CMD wget --quiet --tries=1 --spider http://localhost:3200/api/health/live || exit 1
+
 # Standalone output produces a self-contained server.js
 CMD ["node", "server.js"]

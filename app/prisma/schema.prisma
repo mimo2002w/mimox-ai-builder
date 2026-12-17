@@ -81,6 +81,7 @@ model User {
 
   @@index([email])
   @@index([role])
+  @@index([createdAt])
 }
 
 model Account {
@@ -159,6 +160,7 @@ model Project {
   description   String?
   status        ProjectStatus  @default(IDLE)
   isPublic      Boolean        @default(false)
+  isArchived    Boolean        @default(false)
   ownerId       String
   owner         User           @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   workspaceId   String?
@@ -172,13 +174,19 @@ model Project {
   projectInvites   ProjectInvite[]
   previewUrl    String?
   lastOpenedAt  DateTime?
+  deletedAt     DateTime? // soft-delete tombstone; archived projects are never hard-deleted by default
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
   @@index([ownerId])
+  @@index([ownerId, updatedAt])
+  @@index([ownerId, isArchived])
   @@index([workspaceId])
   @@index([slug])
   @@index([status])
+  @@index([isArchived])
+  @@index([deletedAt])
+  @@index([createdAt])
 }
 
 model ProjectMember {
@@ -209,6 +217,7 @@ model ProjectFile {
   version    Int      @default(1) // optimistic-locking counter, bumped on every save
   isBinary   Boolean  @default(false)
   isDirectory Boolean  @default(false)
+  isArchived Boolean  @default(false)
   parentId   String?
   parent     ProjectFile? @relation("FileChildren", fields: [parentId], references: [id])
   children   ProjectFile[] @relation("FileChildren")
@@ -219,6 +228,8 @@ model ProjectFile {
   modifiedBy   User?    @relation(fields: [modifiedById], references: [id])
 
   @@index([projectId])
+  @@index([projectId, path])
+  @@index([projectId, isArchived])
   @@index([parentId])
   @@unique([projectId, path])
 }
@@ -239,6 +250,7 @@ model AIActivity {
   createdAt   DateTime          @default(now())
 
   @@index([projectId])
+  @@index([projectId, createdAt])
   @@index([userId])
   @@index([type])
   @@index([status])
@@ -246,21 +258,30 @@ model AIActivity {
 }
 
 model TerminalSession {
-  id          String         @id @default(cuid())
-  projectId   String
-  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  userId      String
-  user        User           @relation(fields: [userId], references: [id])
-  status      TerminalStatus @default(IDLE)
-  shell       String         @default("bash")
-  workingDir  String         @default("/")
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
-  lastActivity DateTime      @default(now())
+  id            String         @id @default(cuid())
+  projectId     String
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User           @relation(fields: [userId], references: [id])
+  name          String?        // User-friendly session name
+  status        TerminalStatus @default(IDLE)
+  shell         String         @default("bash")
+  workingDir    String         @default("/")
+  pid           Int?           // Current process PID
+  processId     String?        // Kilometers process ID for tracking
+  exitCode      Int?
+  isActive      Boolean        @default(true)
+  cols          Int            @default(80)
+  rows          Int            @default(24)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  lastActivity  DateTime       @default(now())
+  closedAt      DateTime?
 
   @@index([projectId])
   @@index([userId])
   @@index([status])
+  @@index([isActive])
 }
 
 model ProjectInvite {
@@ -298,6 +319,7 @@ model AuditLog {
   @@index([userId])
   @@index([action])
   @@index([createdAt])
+  @@index([entityType, entityId])
 }
 
 model Setting {
@@ -305,6 +327,23 @@ model Setting {
   key  String @unique
   value String? @db.Text
   updatedAt DateTime @updatedAt
+}
+
+model IdempotencyKey {
+  id        String   @id @default(cuid())
+  key       String   @unique // client-supplied idempotency key for a sensitive operation
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  action    String   // e.g. "project.create", "project.delete"
+  status    String   @default("PROCESSED") // PROCESSED | FAILED
+  createdAt DateTime @default(now())
+  expiresAt DateTime // keys expire after a TTL so they can be reused safely
+
+  @@index([key])
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Conversation {
@@ -320,6 +359,8 @@ model Conversation {
 
   @@index([projectId])
   @@index([userId])
+  @@index([createdAt])
+  @@index([updatedAt])
 }
 
 model ChatMessage {
@@ -331,6 +372,7 @@ model ChatMessage {
   createdAt      DateTime     @default(now())
 
   @@index([conversationId])
+  @@index([conversationId, createdAt])
   @@index([createdAt])
 }
 

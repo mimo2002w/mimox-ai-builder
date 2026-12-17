@@ -385,6 +385,30 @@ code, pre, kbd, .font-mono { font-family: var(--font-mono); }
   .card-modern { padding: 1.5rem; }
 }
 
+/* ---------- Tree indentation (no inline styles) ---------- */
+.tree-indent-0 { padding-left: 6px; }
+.tree-indent-1 { padding-left: 19px; }
+.tree-indent-2 { padding-left: 32px; }
+.tree-indent-3 { padding-left: 45px; }
+.tree-indent-4 { padding-left: 58px; }
+.tree-indent-5 { padding-left: 71px; }
+.tree-indent-6 { padding-left: 84px; }
+.tree-indent-7 { padding-left: 97px; }
+.tree-indent-8 { padding-left: 110px; }
+.tree-indent-9 { padding-left: 123px; }
+
+.skeleton-w-82 { width: 82%; }
+.skeleton-w-64 { width: 64%; }
+.skeleton-w-74 { width: 74%; }
+.skeleton-w-52 { width: 52%; }
+.skeleton-w-88 { width: 88%; }
+.skeleton-w-92 { width: 92%; }
+.skeleton-w-78 { width: 78%; }
+.skeleton-w-85 { width: 85%; }
+.skeleton-w-60 { width: 60%; }
+.skeleton-w-70 { width: 70%; }
+.skeleton-w-95 { width: 95%; }
+
 /* ---------- Loading / Empty States ---------- */
 .skeleton {
   background: linear-gradient(90deg, var(--bg-2) 25%, var(--card) 50%, var(--bg-2) 75%);

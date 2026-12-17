@@ -4,13 +4,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   turbopack: {
-    // Pin the root to this app directory: without it Next infers the root
-    // from the lockfile search and, when a stray lockfile sits in the home
-    // directory, watches the ENTIRE home dir.
     root: path.resolve(process.cwd()),
-    // Project workspaces live outside the app directory (root-level
-    // mimox-workspaces/), so they never trigger the Next.js/Turbopack
-    // watcher and cannot destabilise the platform on port 3200.
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
@@ -18,22 +12,30 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // Production asset caching: versioned Next.js static assets are cached
+  // aggressively by browsers/CDNs. HTML is not cached here (handled by the
+  // reverse proxy / Next.js ISR where applicable).
   async headers() {
     return [
+      {
+        source: "/_next/static/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
       {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Strict-Transport-Security",
             value: "max-age=31536000; includeSubDomains",
           },
-          {
-            key: "Content-Security-Policy",
-            value:
-              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self';",
-          },
+          // Content-Security-Policy is set per-request with a nonce in
+          // src/proxy.ts (production: strict, no unsafe-inline/unsafe-eval).
+          // Setting a static CSP here would conflict with the per-request one.
         ],
       },
     ];

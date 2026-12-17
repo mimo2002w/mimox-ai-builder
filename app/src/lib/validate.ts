@@ -61,4 +61,5 @@ export const terminalExecSchema = z.object({
 export const agentGenerateSchema = z.object({
   prompt: z.string().trim().min(1).max(4000),
   conversationId: z.string().optional(),
+  model: z.string().optional(),
 });

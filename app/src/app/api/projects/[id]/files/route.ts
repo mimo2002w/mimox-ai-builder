@@ -7,87 +7,43 @@ import { upsertProjectFile } from "@/lib/project-files";
 import { mirrorFileToWorkspace } from "@/lib/fs-watcher";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { auditLog } from "@/lib/audit";
+import { logger } from "@/lib/logger";
+import { parsePagination, buildPaginationResult } from "@/lib/pagination";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   return handleAuth(async (user) => {
-    const project = await prisma.project.findFirst({
-      where: { id: resolvedParams.id, ownerId: user.id },
-      include: {
-        files: {
-          orderBy: [{ isDirectory: "desc" }, { name: "asc" }],
-        },
-      },
+    const { searchParams } = new URL(req.url);
+    const { skip, take, page, pageSize } = parsePagination({
+      page: searchParams.get("page") ? Number(searchParams.get("page")) : undefined,
+      pageSize: searchParams.get("pageSize") ? Number(searchParams.get("pageSize")) : undefined,
     });
 
+    // Verify project ownership first (IDOR protection).
+    const project = await prisma.project.findFirst({
+      where: { id: resolvedParams.id, ownerId: user.id, isArchived: false },
+      select: { id: true },
+    });
     if (!project) {
       return error("Project not found", 404);
     }
 
-    const files = Array.isArray(project.files) ? project.files : [];
+    const [files, total] = await Promise.all([
+      prisma.projectFile.findMany({
+        where: { projectId: resolvedParams.id, isDirectory: false, isArchived: false },
+        orderBy: [{ path: "asc" }],
+        skip,
+        take,
+      }),
+      prisma.projectFile.count({
+        where: { projectId: resolvedParams.id, isDirectory: false, isArchived: false },
+      }),
+    ]);
 
-    // Build tree. Parent by parentId when the row has one; otherwise fall
-    // back to the path hierarchy (older rows were created without parentId
-    // on directory rows, which made every nested folder a separate root).
-    // Missing intermediate directories are synthesized as virtual nodes so
-    // legacy files still nest under their folders.
-    const byId = new Map<string, any>();
-    const byPath = new Map<string, any>();
-    const roots: any[] = [];
-
-    for (const f of files) {
-      const node = { ...f, children: [] };
-      byId.set(f.id, node);
-      if (f.path) byPath.set(f.path, node);
-    }
-
-    const parentPathOf = (p: string) => {
-      const idx = p.lastIndexOf("/");
-      return idx > 0 ? p.slice(0, idx) : "";
-    };
-
-    const ensureDirNode = (dirPath: string): any | null => {
-      if (!dirPath) return null;
-      const existing = byPath.get(dirPath);
-      if (existing) return existing;
-      const node: any = {
-        id: `virtual:${dirPath}`,
-        path: dirPath,
-        name: dirPath.split("/").pop() || dirPath,
-        isDirectory: true,
-        parentId: null,
-        children: [],
-        virtual: true,
-      };
-      byPath.set(dirPath, node);
-      const parent = ensureDirNode(parentPathOf(dirPath));
-      if (parent) parent.children.push(node);
-      else roots.push(node);
-      return node;
-    };
-
-    for (const f of files) {
-      const node = byId.get(f.id)!;
-      let parent: any = null;
-      if (f.parentId && byId.has(f.parentId)) {
-        parent = byId.get(f.parentId);
-      } else if (f.path) {
-        parent = ensureDirNode(parentPathOf(f.path));
-      }
-      if (parent && parent !== node) parent.children.push(node);
-      else roots.push(node);
-    }
-
-    const sortTree = (nodes: any[]) => {
-      nodes.sort((a, b) => {
-        if (!!a.isDirectory !== !!b.isDirectory) return a.isDirectory ? -1 : 1;
-        return String(a.name || "").localeCompare(String(b.name || ""));
-      });
-      for (const n of nodes) sortTree(n.children || []);
-    };
-    sortTree(roots);
-
-    return success({ files: roots });
+    return success({
+      files,
+      pagination: buildPaginationResult(total, { skip, take, page, pageSize }),
+    });
   });
 }
 
@@ -107,7 +63,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { path: filePath, content, isDirectory } = parsed.data;
 
     const project = await prisma.project.findFirst({
-      where: { id: resolvedParams.id, ownerId: user.id },
+      where: { id: resolvedParams.id, ownerId: user.id, isArchived: false },
     });
     if (!project) {
       return error("Project not found", 404);
@@ -118,29 +74,63 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const existing = await prisma.projectFile.findFirst({
         where: { projectId: resolvedParams.id, path: filePath },
       });
-      const file = existing ?? await prisma.projectFile.create({
-        data: {
-          projectId: resolvedParams.id,
-          path: filePath,
-          name,
-          content: null,
-          size: 0,
-          modifiedById: user.id,
-          isDirectory: true,
-        },
-      });
-
-      await auditLog({ userId: user.id, action: "file.create", entityType: "projectFile", entityId: file.id, metadata: { projectId: resolvedParams.id, path: filePath, isDirectory: true } });
+      let file: any;
+      try {
+        file = await prisma.$transaction(async (tx: any) => {
+          const created = existing ?? await tx.projectFile.create({
+            data: {
+              projectId: resolvedParams.id,
+              path: filePath,
+              name,
+              content: null,
+              size: 0,
+              modifiedById: user.id,
+              isDirectory: true,
+            },
+          });
+          await tx.auditLog.create({
+            data: {
+              userId: user.id,
+              action: "file.create",
+              entityType: "projectFile",
+              entityId: created.id,
+              metadata: { projectId: resolvedParams.id, path: filePath, isDirectory: true },
+            },
+          });
+          return created;
+        });
+      } catch (e: any) {
+        if (e?.code === "P2002") return error("Directory already exists", 409);
+        logger.error("file_directory_create_failed", { projectId: resolvedParams.id, error: e?.message || String(e) });
+        return error("Failed to create directory", 500);
+      }
 
       return success({ file }, 201);
     }
 
     // Shared helper: creates parent dirs, writes the row, and publishes a
     // FILE_CHANGED event to connected editors/explorer/preview.
-    const file = await upsertProjectFile(resolvedParams.id, user.id, filePath, content ?? "");
-    await mirrorFileToWorkspace(resolvedParams.id, user.id, file.path, content ?? "");
+    let file: any;
+    try {
+      file = await prisma.$transaction(async (tx: any) => {
+        const created = await upsertProjectFile(resolvedParams.id, user.id, filePath, content ?? "");
+        await tx.auditLog.create({
+          data: {
+            userId: user.id,
+            action: "file.edit",
+            entityType: "projectFile",
+            entityId: created.id,
+            metadata: { projectId: resolvedParams.id, path: filePath },
+          },
+        });
+        return created;
+      });
+    } catch (e: any) {
+      logger.error("file_upsert_transaction_failed", { projectId: resolvedParams.id, path: filePath, error: e?.message || String(e) });
+      return error("Failed to write file", 500);
+    }
 
-    await auditLog({ userId: user.id, action: "file.edit", entityType: "projectFile", entityId: file.id, metadata: { projectId: resolvedParams.id, path: filePath } });
+    await mirrorFileToWorkspace(resolvedParams.id, user.id, file.path, content ?? "");
 
     return success({ file }, 201);
   });

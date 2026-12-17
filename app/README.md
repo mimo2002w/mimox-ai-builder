@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# MIMOX BUILDER AI
 
-## Getting Started
+Professional AI-powered software development platform (Next.js 16.5.1 + React 19 + TypeScript strict + PostgreSQL).
 
-First, run the development server:
+## Platform
+- App: `app/` (Next.js 16, React 19, Tailwind CSS v4)
+- Port: `3200` (platform; deliberately NOT used by generated projects)
+- Database: PostgreSQL (Prisma ORM) — production datastore
+- Dev datastore: `.mimox_dev_db.json` (mock, never committed)
+- Sessions/JWT: HttpOnly cookies + bcrypt
+
+## Requirements
+- Node.js 20+, npm
+- PostgreSQL 15+ (production)
+- Redis (production rate limiting)
+- Docker (production sandbox; Docker daemon is required for `docker compose up`)
+
+## Local development
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd app
+
+# 1. Copy the environment example and fill in the values
+cp .env.example .env
+# Edit .env: DATABASE_URL, JWT_SECRET (>=32 chars), NEXTAUTH_SECRET, NEXTAUTH_URL
+
+# 2. Install dependencies
+npm install
+
+# 3. Generate Prisma client
+npx prisma generate
+
+# 4. Run the dev server (port 3200)
+npm run dev   # next dev -p 3200
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The dev server uses the JSON mock store by default (`DATA_STORE` unset), so no
+PostgreSQL is required for local development.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Verify the baseline
+```bash
+npx tsc --noEmit          # must be zero errors
+npm test                  # 48/48 passing
+curl http://localhost:3200/api/health   # 200
+curl -X POST http://localhost:3200/api/auth/login -H "Content-Type: application/json" -d '{"email":"...","password":"..."}'
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Production deployment
 
-## Learn More
+See `DEPLOYMENT.md` and `OPERATIONS.md`.
 
-To learn more about Next.js, take a look at the following resources:
+Short version:
+```bash
+# Build and run with Docker Compose (secrets from environment only)
+docker compose -f docker-compose.prod.yml up --build
+```
+The app container exposes port `3200`. PostgreSQL/Redis/MinIO are NOT exposed on the host.
+Required environment variables: `DATABASE_URL`, `JWT_SECRET`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `REDIS_URL`, `DATA_STORE=postgres`.
+Boot fails fast if any required secret is missing or insecure.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Health endpoints:
+- `GET /api/health` — aggregate status (healthy / degraded / unhealthy)
+- `GET /api/health/live` — liveness (process alive)
+- `GET /api/health/ready` — readiness (db + redis + storage; 503 when not ready)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Data safety
+- Before any data change: back up `.mimox_dev_db.json` and run `pg_dump` of PostgreSQL.
+- No data is ever deleted or replaced by migrations; the Mock->Postgres migration is idempotent and skips already-present rows.
+- `.env`, `.mimox_dev_db.json`, `backups/`, `node_modules`, `.next`, and `mimox-workspaces/` are never committed to Git.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Repository
+- Git is initialized at the project root; commits are made after each phase.
+- Secrets and the database are never tracked.

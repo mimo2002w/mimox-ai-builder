@@ -17,6 +17,7 @@ import {
 } from "./project-index";
 import type { AgentStreamEvent } from "./agent-bus";
 import { logger } from "./logger";
+import { validateProjectPath, validateCommand } from "./security";
 
 // Real Kilo Code engine integration with two interchangeable backends:
 //  1. Kilo CLI  â€” the original Kilo Code engine (`kilo run --auto`), spawned
@@ -37,6 +38,7 @@ export interface AgentContext {
   history: Array<{ role: string; content: string }>;
   sessionId?: string;
   signal?: AbortSignal;
+  model?: string;
 }
 
 interface GatewayRunState {
@@ -54,6 +56,7 @@ const MAX_REPAIR_ROUNDS = Number(process.env.MIMOX_VERIFY_REPAIR_ROUNDS || "2");
 export class AgentUnavailableError extends Error {}
 
 const FREE_MODELS = [
+  "kilo-auto/free",
   "meta/muse-ember-1.1:free",
   "nvidia/nemotron-3.5-lightning:free",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
@@ -68,10 +71,8 @@ export function gatewayApiKey(): string {
   return process.env.KILO_API_KEY || process.env.KILO_CODE_API_KEY || "";
 }
 
-export function gatewayModelCandidates(): string[] {
-  const explicit = process.env.MIMOX_AGENT_MODEL;
-  if (explicit) return [explicit];
-  if (gatewayApiKey()) return ["anthropic/claude-sonnet-4.5"];
+export function gatewayModelCandidates(override?: string): string[] {
+  if (override) return [override];
   return FREE_MODELS;
 }
 
@@ -353,6 +354,14 @@ function runShellCapture(
       resolve(out);
       return;
     }
+    // Local (non-sandbox) execution: validate the command against the security
+    // policy before spawning on the host. This path is only reachable when
+    // MIMOX_SANDBOX_RUN is not true; in production it should never be used.
+    const policy = validateCommand(command);
+    if (!policy.allowed) {
+      resolve({ code: -1, tail: `command rejected by policy: ${policy.reason}\n`, timedOut: false });
+      return;
+    }
     const procId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let out = "";
     let settled = false;
@@ -505,6 +514,16 @@ async function runChecks(
 
 const PLAN_STATUSES = new Set(["pending", "in_progress", "completed", "failed", "skipped"]);
 
+// Validate that an agent tool path cannot escape the project root.
+// Returns a clean path or throws a descriptive error the model can read.
+function validateAgentPath(filePath: string, operation: string): string {
+  const validated = validateProjectPath(filePath);
+  if (!validated.safe || !validated.cleanPath) {
+    throw new Error(`${operation} rejected: path traversal or invalid path "${filePath}". Use project-relative paths only (e.g. src/index.ts).`);
+  }
+  return validated.cleanPath;
+}
+
 async function executeTool(
   ctx: AgentContext,
   name: string,
@@ -575,7 +594,7 @@ async function executeTool(
       return file ? file.content ?? "" : `Error: file not found: ${target}`;
     }
     case "write_file": {
-      const target = String(args?.path || "");
+      const target = validateAgentPath(String(args?.path || ""), "write_file");
       const content = String(args?.content ?? "");
       const existed = await readProjectFile(ctx.projectId, target);
       // upsertProjectFile publishes FILE_CHANGED (with diff) immediately
@@ -784,7 +803,7 @@ async function runGatewayAgent(ctx: AgentContext, emit: AgentEmit): Promise<{ su
   const MAX_ITERATIONS = 22;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     if (ctx.signal?.aborted) throw new Error("Agent run cancelled by client");
-    const completion: any = await gatewayChat(gatewayModelCandidates(), messages, ctx.signal);
+    const completion: any = await gatewayChat(gatewayModelCandidates(ctx.model), messages, ctx.signal);
     const model = completion.__model || "kilogateway";
     const choice = completion.choices?.[0];
     const message = choice?.message || {};

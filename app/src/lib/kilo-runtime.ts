@@ -136,7 +136,6 @@ export function stopAllTrackedProcesses() {
   }
   procRegistry.clear();
 }
-
 export async function stopAllTrackedProcessesAsync(): Promise<void> {
   await Promise.all(
     [...procRegistry.values()].map(async (entry) => {
@@ -146,6 +145,64 @@ export async function stopAllTrackedProcessesAsync(): Promise<void> {
     }),
   );
   procRegistry.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Orphan / zombie reaping
+// ---------------------------------------------------------------------------
+
+/**
+ * Reaps tracked processes whose underlying ChildProcess has already exited but
+ * whose registry entry was not yet terminalised (e.g. detached processes
+ * whose exit event did not fire). Also removes terminalised entries older than
+ * `MIMOX_PROCESS_TTL_MS` (default 1h) to bound registry growth.
+ * Never kills running processes — active project processes are left alone.
+ */
+export function reapOrphanedProcesses(): { reaped: number; terminalised: number; errors: string[] } {
+  const errors: string[] = [];
+  let reaped = 0;
+  let terminalised = 0;
+  const now = Date.now();
+  const ttl = Number(process.env.MIMOX_PROCESS_TTL_MS || "3600000");
+
+  for (const [id, entry] of procRegistry) {
+    try {
+      if (entry.status === "exited" || entry.status === "killed" || entry.status === "error") {
+        if (entry.finishedAt && now - entry.finishedAt > ttl) {
+          procRegistry.delete(id);
+          reaped++;
+        }
+        continue;
+      }
+
+      const proc = entry.proc;
+      if (proc && proc.exitCode !== null) {
+        finishProcess(entry, proc.exitCode, proc.killed ?? false);
+        terminalised++;
+        continue;
+      }
+
+      // Detached process no longer alive → terminalise.
+      if (entry.detached && proc && !isProcessAlive(proc)) {
+        finishProcess(entry, proc.exitCode ?? null, proc.killed ?? false);
+        terminalised++;
+      }
+    } catch (e: any) {
+      errors.push(`${id}: ${e?.message || String(e)}`);
+    }
+  }
+
+  return { reaped, terminalised, errors };
+}
+
+/**
+ * Reports when the tracked-process count exceeds the configured limit.
+ * Does not kill anything; callers may refuse new spawns when over limit.
+ */
+export function processCountOverLimit(): { over: boolean; count: number; limit: number } {
+  const limit = Number(process.env.MIMOX_MAX_TRACKED_PROCESSES || "500");
+  const count = procRegistry.size;
+  return { over: count > limit, count, limit };
 }
 
 // ---------------------------------------------------------------------------

@@ -88,7 +88,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const full = await emit(event);
       controller?.enqueue(encoder.encode(`data: ${JSON.stringify(full)}\n\n`));
     };
-    const result = await runAgent({ projectId, userId: user.id, prompt, history, sessionId: conversation.id, signal: req.signal }, emitForStream);
+    const result = await runAgent({ projectId, userId: user.id, prompt, history, sessionId: conversation.id, signal: req.signal, model: parsed.data.model }, emitForStream);
     await (prisma as any).chatMessage.create({
       data: { conversationId: conversation.id, role: "assistant", content: result.summary },
     });

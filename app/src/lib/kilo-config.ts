@@ -3,8 +3,9 @@ export function getKiloConfig() {
   return {
     hasApiKey: !!apiKey,
     baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
-    model: process.env.OPENAI_MODEL || null,
+    model: process.env.MIMOX_AGENT_MODEL || process.env.OPENAI_MODEL || "kilo-auto/free",
     kiloBinary: "kilo",
+    defaultModel: "kilo-auto/free",
   };
 }
 

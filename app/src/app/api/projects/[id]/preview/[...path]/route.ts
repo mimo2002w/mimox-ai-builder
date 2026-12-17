@@ -20,11 +20,25 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const rel = (path || []).join("/");
   try {
     const asset = await serveStaticAsset(projectId, rel);
+    const isHtml = asset.contentType.startsWith("text/html");
     return new NextResponse(asset.content, {
       headers: {
         "Content-Type": asset.contentType,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        ...(isHtml
+          ? {
+              "Content-Security-Policy": [
+                "default-src 'self'",
+                "script-src 'self' 'unsafe-inline'",
+                "style-src 'self' 'unsafe-inline'",
+                "img-src 'self' data: https:",
+                "connect-src 'self'",
+                "frame-ancestors 'self'",
+                "base-uri 'self'",
+              ].join("; "),
+            }
+          : {}),
       },
     });
   } catch (e) {
