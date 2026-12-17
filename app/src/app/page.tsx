@@ -449,8 +449,8 @@ function HeroLiveCoding() {
 export default function Home() {
   return (
     <div className="min-h-screen relative overflow-x-clip bg-[#0B0B0D] text-white">
-      <div className="blob animate-float w-[700px] h-[700px] bg-[#FF0000]/10 top-[-250px] left-[-250px]" aria-hidden="true" />
-      <div className="blob animate-float-delayed w-[800px] h-[800px] bg-[#FF0000]/[0.07] bottom-[-300px] right-[-300px]" aria-hidden="true" />
+      <div className="blob w-[640px] h-[640px] bg-[#FF0000]/10 top-[-250px] left-[-250px]" aria-hidden="true" />
+      <div className="blob w-[700px] h-[700px] bg-[#FF0000]/[0.07] bottom-[-300px] right-[-300px]" aria-hidden="true" />
       <div className="absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(255,0,0,0.10),transparent)] pointer-events-none" aria-hidden="true" />
 
       <PublicNavbar />

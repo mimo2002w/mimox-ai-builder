@@ -314,10 +314,12 @@ code, pre, kbd, .font-mono { font-family: var(--font-mono); }
 .blob {
   position: absolute;
   border-radius: 50%;
-  filter: blur(112px);
-  opacity: 0.25;
+  filter: blur(72px);
+  opacity: 0.22;
   z-index: -1;
   pointer-events: none;
+  will-change: transform;
+  transform: translateZ(0);
 }
 
 /* ---------- Scrollbar ---------- */
