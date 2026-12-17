@@ -78,6 +78,7 @@ model User {
   acceptedProjectInvites ProjectInvite[]
   conversations  Conversation[]
   kiloSessions   KiloSession[]
+  idempotencyKeys IdempotencyKey[]
 
   @@index([email])
   @@index([role])
@@ -172,6 +173,7 @@ model Project {
   kiloSessions  KiloSession[]
   terminalSessions TerminalSession[]
   projectInvites   ProjectInvite[]
+  idempotencyKeys  IdempotencyKey[]
   previewUrl    String?
   lastOpenedAt  DateTime?
   deletedAt     DateTime? // soft-delete tombstone; archived projects are never hard-deleted by default
