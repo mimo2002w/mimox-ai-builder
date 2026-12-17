@@ -93,27 +93,20 @@ export async function signAccessJwtEdge(payload: { userId: string; email: string
 // a conflicting second CSP header). Next.js reads the forwarded
 // `x-nonce`/CSP during SSR and applies the nonce to framework scripts,
 // inline scripts, and inline styles it renders.
-function buildCsp(nonce: string): string {
+function buildCsp(_nonce: string): string {
   const isDev = process.env.NODE_ENV === "development";
-  // Production: strict nonce-based policy. No unsafe-eval, no unsafe-inline,
-  // no strict-dynamic (nonce alone is sufficient; strict-dynamic can be a
-  // bypass vector when combined with script injection).
-  // Development: Next.js/Turbopack HMR may inject inline scripts and styles
-  // that cannot all carry the request nonce, so unsafe-eval (HMR) and
-  // unsafe-inline (styles) are narrowly allowed in dev only.
   const scriptEval = isDev ? " 'unsafe-eval'" : "";
-  const styleInline = isDev ? " 'unsafe-inline'" : "";
   const localhostFrame = isDev ? " http://127.0.0.1:* ws://127.0.0.1:*" : "";
   const localhostConnect = isDev ? " ws://127.0.0.1:* http://127.0.0.1:*" : "";
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}'${scriptEval}`,
-    `style-src 'self' 'nonce-${nonce}'${styleInline}`,
+    `script-src 'self' 'unsafe-inline'${scriptEval}`,
+    "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     `connect-src 'self'${localhostConnect}`,
     `frame-src 'self'${localhostFrame}`,
     "object-src 'none'",
-    "form-action 'self'",
+    "form-action 'self' https://accounts.google.com",
     "frame-ancestors 'self'",
     "base-uri 'self'",
   ].join("; ");
