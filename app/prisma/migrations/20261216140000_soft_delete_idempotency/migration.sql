@@ -1,8 +1,12 @@
 -- Migration: soft delete for Project + IdempotencyKey table + supporting indexes
 -- Safe (non-destructive) and idempotent.
 
--- AlterTable: add soft-delete tombstone to Project
+-- AlterTable: ensure missing schema columns exist on Project and ProjectFile
+ALTER TABLE "Project" ADD COLUMN IF NOT EXISTS "isArchived" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "Project" ADD COLUMN IF NOT EXISTS "deletedAt" TIMESTAMP(3);
+ALTER TABLE "ProjectFile" ADD COLUMN IF NOT EXISTS "isArchived" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "ProjectFile" ADD COLUMN IF NOT EXISTS "isBinary" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "ProjectFile" ADD COLUMN IF NOT EXISTS "mimeType" TEXT;
 
 -- CreateTable: IdempotencyKey
 CREATE TABLE IF NOT EXISTS "IdempotencyKey" (
