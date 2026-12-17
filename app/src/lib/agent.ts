@@ -57,10 +57,11 @@ export class AgentUnavailableError extends Error {}
 
 const FREE_MODELS = [
   "kilo-auto/free",
-  "meta/muse-ember-1.1:free",
   "nvidia/nemotron-3.5-lightning:free",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
   "z-ai/glm-5.3:free",
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "scaledown/toolcall-fast:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 ];
 
 export function gatewayBaseUrl(): string {
@@ -319,13 +320,8 @@ async function gatewayChat(models: string[], messages: any[], externalSignal?: A
         return json;
       }
       lastError = `${model}: HTTP ${res.status} ${text.slice(0, 200)}`;
-      const notFound = res.status === 404 && /model_not_found|does not exist/i.test(text);
-      const explicit = Boolean(process.env.MIMOX_AGENT_MODEL);
-      if (!notFound && !explicit) {
-        // Transient/rate errors: try the next candidate as well.
-        continue;
-      }
-      if (explicit) break;
+      // Always try the next candidate model on 404 / transient / rate errors.
+      continue;
     } catch (e) {
       clearTimeout(timer);
       externalSignal?.removeEventListener("abort", onExternalAbort);
