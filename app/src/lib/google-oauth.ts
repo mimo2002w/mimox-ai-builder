@@ -35,11 +35,22 @@ export function isGoogleConfigured(): boolean {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 }
 
+export function getPublicOrigin(req: NextRequest): string {
+  const configured =
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    process.env.NEXTAUTH_URL?.trim() ||
+    process.env.RENDER_EXTERNAL_URL?.trim();
+  if (configured) return configured.replace(/\/$/, "");
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host");
+  if (proto && host) return `${proto}://${host}`;
+  return req.nextUrl.origin;
+}
+
 export function getRedirectUri(req: NextRequest): string {
   const configured = process.env.GOOGLE_REDIRECT_URI?.trim();
   if (configured) return configured;
-  const origin = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || req.nextUrl.origin;
-  return `${origin.replace(/\/$/, "")}/api/auth/google/callback`;
+  return `${getPublicOrigin(req)}/api/auth/google/callback`;
 }
 
 function stateCookieOptions() {
@@ -160,7 +171,7 @@ function applyAuthCookies(res: NextResponse, accessToken: string, refreshToken: 
 /** GET /api/auth/google — redirects the browser to Google sign-in. */
 export function googleSignInRedirect(req: NextRequest): NextResponse {
   if (!isGoogleConfigured()) {
-    return NextResponse.redirect(new URL("/login?error=google_not_configured", req.url));
+    return NextResponse.redirect(new URL("/login?error=google_not_configured", getPublicOrigin(req)));
   }
   const { url, state } = buildGoogleAuthUrl(req);
   const res = NextResponse.redirect(url);
@@ -184,8 +195,9 @@ export function googleSignInJson(req: NextRequest): NextResponse {
 
 /** GET /api/auth/google/callback — completes sign-in and lands on /dashboard. */
 export async function handleGoogleCallback(req: NextRequest): Promise<NextResponse> {
+  const origin = getPublicOrigin(req);
   const fail = (code: string) =>
-    NextResponse.redirect(new URL(`/login?error=${code}`, req.url));
+    NextResponse.redirect(new URL(`/login?error=${code}`, origin));
 
   const { searchParams } = req.nextUrl;
   const code = searchParams.get("code");
@@ -207,7 +219,7 @@ export async function handleGoogleCallback(req: NextRequest): Promise<NextRespon
     const accessToken = signAccessToken(payload);
     const refreshToken = signRefreshToken(payload);
 
-    const res = NextResponse.redirect(new URL("/dashboard", req.url));
+    const res = NextResponse.redirect(new URL("/dashboard", origin));
     res.cookies.delete(OAUTH_STATE_COOKIE);
     return applyAuthCookies(res, accessToken, refreshToken);
   } catch {

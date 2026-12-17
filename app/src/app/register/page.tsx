@@ -119,14 +119,15 @@ export default function RegisterPage() {
           )}
 
           {/* Google Sign-Up */}
-          <button
-            onClick={handleGoogleRegister}
-            disabled={googleLoading || loading}
-            className="w-full mb-6 btn btn-outline btn-md py-3.5 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2.5 bg-[#141417]/60"
+          <a
+            href="/api/auth/google"
+            onClick={() => setGoogleLoading(true)}
+            aria-disabled={googleLoading || loading}
+            className="w-full mb-6 btn btn-outline btn-md py-3.5 flex items-center justify-center gap-2.5 bg-[#141417]/60"
           >
             {googleLoading ? <MimoxSpinner size={16} /> : <GoogleIcon className="w-5 h-5" />}
             {googleLoading ? "Redirecting to Google…" : "Continue with Google"}
-          </button>
+          </a>
 
           <div className="relative mb-6">
             <div className="absolute inset-0 flex items-center">
