@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import PublicNavbar from "@/components/PublicNavbar";
@@ -246,6 +247,146 @@ function ShowcasePreview() {
   );
 }
 
+const HERO_SCENES = [
+  {
+    file: "server.js",
+    lang: "Node.js · Express",
+    prompt: "Build a dark-mode Node.js API & live web app",
+    status: "Mimo Code writing server.js…",
+    terminal: "$ npm start  →  ✓ Listening on :3000  ·  200 OK",
+    lines: [
+      `import express from "express";`,
+      `const app = express();`,
+      `app.use(express.static("public"));`,
+      `app.get("/api/health", (_, res) => {`,
+      `  res.json({ ok: true, engine: "Mimo Code" });`,
+      `});`,
+      `app.listen(3000, () => console.log("Live 🚀"));`,
+    ],
+  },
+  {
+    file: "public/index.html",
+    lang: "HTML5 · Tailwind",
+    prompt: "Add responsive glass UI & live preview",
+    status: "Mimo Code updating index.html…",
+    terminal: "✓ Live Preview synced  ·  0 errors  ·  Ready",
+    lines: [
+      `<main class="min-h-screen bg-[#0B0B0D]">`,
+      `  <header class="border-b border-[#232328]">`,
+      `    <h1>MIMOX BUILDER AI</h1>`,
+      `    <span class="badge">Live</span>`,
+      `  </header>`,
+      `  <section id="app-root"></section>`,
+      `</main>`,
+    ],
+  },
+];
+
+function HeroLiveCoding() {
+  const [sceneIdx, setSceneIdx] = useState(0);
+  const [visibleChars, setVisibleChars] = useState(0);
+
+  const scene = HERO_SCENES[sceneIdx];
+  const fullCode = scene.lines.join("\n");
+
+  useEffect(() => {
+    setVisibleChars(0);
+    const interval = setInterval(() => {
+      setVisibleChars((prev) => {
+        if (prev >= fullCode.length) {
+          clearInterval(interval);
+          return prev;
+        }
+        return prev + 2;
+      });
+    }, 22);
+
+    const nextTimer = setTimeout(() => {
+      setSceneIdx((i) => (i + 1) % HERO_SCENES.length);
+    }, 5200);
+
+    return () => {
+      clearInterval(interval);
+      clearTimeout(nextTimer);
+    };
+  }, [sceneIdx, fullCode.length]);
+
+  const typedLines = fullCode.slice(0, visibleChars).split("\n");
+  const isDone = visibleChars >= fullCode.length;
+
+  return (
+    <div className="relative rounded-[24px] border border-[#232328] bg-[#0B0B0D]/95 shadow-[0_32px_90px_-25px_rgba(0,0,0,0.95),0_0_60px_-22px_rgba(255,0,0,0.28)] overflow-hidden flex flex-col h-full">
+      {/* Top window bar */}
+      <div className="h-11 shrink-0 border-b border-[#232328] bg-[#141417]/90 px-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex gap-1.5 shrink-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#FF0000]" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#3A3A40]" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#3A3A40]" />
+          </div>
+          <div className="ml-2 flex items-center gap-1.5 rounded-md border border-[#232328] bg-[#0B0B0D] px-2.5 py-1 text-[11px] font-mono text-[#EDEDF2] truncate">
+            <Code2 className="w-3.5 h-3.5 text-[#FF0000] shrink-0" />
+            <span className="truncate">{scene.file}</span>
+          </div>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#FF0000]/30 bg-[#FF0000]/10 px-2.5 py-1 text-[10px] font-semibold text-[#FF5555]">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#FF0000] animate-pulse" />
+          {isDone ? "Synced" : "Coding…"}
+        </span>
+      </div>
+
+      {/* Agent prompt bar */}
+      <div className="border-b border-[#232328]/70 bg-[#141417]/40 px-4 py-2.5 flex items-center gap-2.5">
+        <Logo size={20} variant="mark" />
+        <p className="text-xs text-[#C9C9D1] truncate flex-1">
+          <span className="text-[#FF5555] font-semibold">Mimo Code:</span> {scene.prompt}
+        </p>
+        <span className="hidden sm:inline text-[10px] font-mono text-[#5A5A62] shrink-0">{scene.lang}</span>
+      </div>
+
+      {/* Live typing code area */}
+      <div className="flex-1 p-4 sm:p-5 font-mono text-[12px] sm:text-[13px] leading-[1.7] bg-[#0B0B0D] min-h-[210px] overflow-hidden">
+        {typedLines.map((line, i) => (
+          <div key={i} className="flex items-start gap-3">
+            <span className="w-5 shrink-0 select-none text-right text-[#3F3F47] text-[11px] pt-px">
+              {i + 1}
+            </span>
+            <span className="text-[#EDEDF2] whitespace-pre-wrap break-all">
+              {line}
+              {i === typedLines.length - 1 && (
+                <span className="inline-block w-[2px] h-[14px] bg-[#FF0000] align-middle ml-0.5 animate-pulse" />
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* Live terminal / status footer */}
+      <div className="border-t border-[#232328] bg-[#141417]/80 px-4 py-2.5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0 font-mono text-[11px]">
+          <Terminal className="w-3.5 h-3.5 text-[#00FF88] shrink-0" />
+          <span className="truncate text-[#8A8A94]">
+            {isDone ? scene.terminal : scene.status}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {HERO_SCENES.map((s, idx) => (
+            <button
+              key={s.file}
+              type="button"
+              onClick={() => setSceneIdx(idx)}
+              aria-label={`Show ${s.file}`}
+              className={`h-1.5 rounded-full transition-all ${
+                idx === sceneIdx ? "w-5 bg-[#FF0000]" : "w-1.5 bg-[#232328] hover:bg-[#5A5A62]"
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Home() {
   return (
     <div className="min-h-screen relative overflow-x-clip bg-[#0B0B0D] text-white">
@@ -257,102 +398,114 @@ export default function Home() {
 
       <main className="relative">
         {/* ---------- Hero ---------- */}
-        <section id="hero" className="relative pt-32 sm:pt-40 pb-20 px-4 sm:px-8">
+        <section id="hero" className="relative pt-28 sm:pt-36 pb-20 px-4 sm:px-8">
           <div className="max-w-6xl mx-auto">
-            <div className="grid lg:grid-cols-12 gap-12 lg:gap-10 items-center">
-              {/* Left: Copy + Actions */}
-              <div className="lg:col-span-7 text-center lg:text-left">
-                <motion.div variants={fadeUp} custom={0} initial="hidden" animate="show">
-                  <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#FF0000]/10 border border-[#FF0000]/25 text-[#FF5555] text-xs font-semibold tracking-wider">
-                    <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
-                    MIMO CODE ENGINE POWERED
-                  </span>
-                </motion.div>
-                <motion.h1
-                  variants={fadeUp} custom={1} initial="hidden" animate="show"
-                  className="text-4xl sm:text-6xl xl:text-[64px] font-extrabold tracking-tight leading-[1.05] mt-7"
-                >
-                  Build real software<br />
-                  <span className="text-gradient-accent">with AI in the browser</span>
-                </motion.h1>
-                <motion.p
-                  variants={fadeUp} custom={2} initial="hidden" animate="show"
-                  className="text-base sm:text-lg text-[#8A8A94] max-w-xl mx-auto lg:mx-0 mt-6 leading-relaxed"
-                >
-                  MIMOX BUILDER AI is a next-generation development platform powered by the Mimo Code
-                  engine. Create, edit, run in a real terminal, preview live, and export — all in one workspace.
-                </motion.p>
-                <motion.div
-                  variants={fadeUp} custom={3} initial="hidden" animate="show"
-                  className="flex flex-col sm:flex-row gap-3.5 justify-center lg:justify-start mt-9"
-                >
-                  <Link href="/register" className="btn btn-primary btn-lg px-8 py-4 inline-flex items-center justify-center gap-2 shadow-[0_12px_36px_-10px_rgba(255,0,0,0.6)]">
-                    Get Started Free <ArrowRight className="w-5 h-5" />
-                  </Link>
-                  <a
-                    href="/api/auth/google"
-                    className="btn btn-outline btn-lg px-8 py-4 inline-flex items-center justify-center gap-2.5 bg-[#141417]/70 hover:bg-[#141417]"
-                  >
-                    <GoogleIcon className="w-5 h-5" /> Sign in with Google
-                  </a>
-                </motion.div>
-                <motion.p variants={fadeUp} custom={4} initial="hidden" animate="show" className="text-xs text-[#5A5A62] mt-4">
-                  Free to start · No credit card required · Instant cloud workspace
-                </motion.p>
-
-                <motion.div
-                  variants={fadeUp} custom={5} initial="hidden" animate="show"
-                  className="mt-12 grid grid-cols-3 gap-6 max-w-lg mx-auto lg:mx-0 border-t border-[#232328]/70 pt-8"
-                >
-                  {[
-                    { value: "10k+", label: "Projects built" },
-                    { value: "99.9%", label: "Uptime guarantee" },
-                    { value: "<60s", label: "Idea to deploy" },
-                  ].map((s) => (
-                    <div key={s.label}>
-                      <div className="text-2xl sm:text-3xl font-bold text-gradient">{s.value}</div>
-                      <div className="text-xs sm:text-sm text-[#8A8A94] mt-1">{s.label}</div>
-                    </div>
-                  ))}
-                </motion.div>
-              </div>
-
-              {/* Right: Framed Hero Portrait */}
+            {/* Top Visual Stage: Founder Portrait + Live Animated Mimo Code Screen */}
+            <div className="grid lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
+              {/* Left: Framed Hero Portrait */}
               <motion.div
-                initial={{ opacity: 0, scale: 0.96, y: 24 }}
+                initial={{ opacity: 0, scale: 0.96, y: 20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ duration: 0.75, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="lg:col-span-5 relative max-w-md mx-auto w-full"
+                transition={{ duration: 0.7, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:col-span-4 relative max-w-sm mx-auto lg:max-w-none w-full"
               >
                 <div className="absolute -inset-4 rounded-[28px] bg-[radial-gradient(ellipse_at_center,rgba(255,0,0,0.22),transparent_70%)] blur-2xl pointer-events-none" aria-hidden="true" />
-                <div className="relative rounded-[24px] border border-[#232328] bg-[#141417]/80 p-2.5 shadow-[0_32px_90px_-25px_rgba(0,0,0,0.9),0_0_50px_-20px_rgba(255,0,0,0.25)]">
-                  <div className="relative overflow-hidden rounded-[18px] aspect-[4/5] bg-[#0B0B0D]">
+                <div className="relative h-full rounded-[24px] border border-[#232328] bg-[#141417]/80 p-2.5 shadow-[0_32px_90px_-25px_rgba(0,0,0,0.9),0_0_50px_-20px_rgba(255,0,0,0.25)]">
+                  <div className="relative h-full min-h-[300px] overflow-hidden rounded-[18px] bg-[#0B0B0D]">
                     <img
                       src="/founder-hero.jpg"
                       alt="MIMOX BUILDER AI — Mimo Code Engine"
                       className="h-full w-full object-cover object-top"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B0D] via-[#0B0B0D]/20 to-transparent" />
-                    <div className="absolute bottom-3.5 inset-x-3.5 glass rounded-xl p-3.5 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-8 h-8 shrink-0 rounded-lg bg-[#FF0000]/15 border border-[#FF0000]/30 flex items-center justify-center">
-                          <Sparkles className="w-4 h-4 text-[#FF0000]" />
+                    <div className="absolute bottom-3 inset-x-3 glass rounded-xl p-3 flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-7 h-7 shrink-0 rounded-lg bg-[#FF0000]/15 border border-[#FF0000]/30 flex items-center justify-center">
+                          <Sparkles className="w-3.5 h-3.5 text-[#FF0000]" />
                         </span>
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-white truncate">Mimo Code Engine</p>
-                          <p className="text-[11px] text-[#8A8A94] truncate">AI Architect · Live Workspace</p>
+                          <p className="text-[10.5px] text-[#8A8A94] truncate">AI Architect</p>
                         </div>
                       </div>
-                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#00FF88]/25 bg-[#00FF88]/10 px-2.5 py-1 text-[10px] font-semibold text-[#00FF88]">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#00FF88]/25 bg-[#00FF88]/10 px-2 py-0.5 text-[10px] font-semibold text-[#00FF88]">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#00FF88] animate-pulse" /> Online
                       </span>
                     </div>
                   </div>
                 </div>
               </motion.div>
+
+              {/* Right: Animated Live Coding Screen */}
+              <motion.div
+                initial={{ opacity: 0, y: 24 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.75, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:col-span-8 relative"
+              >
+                <div className="absolute -inset-6 bg-[radial-gradient(ellipse_at_center,rgba(255,0,0,0.14),transparent_68%)] pointer-events-none" aria-hidden="true" />
+                <HeroLiveCoding />
+              </motion.div>
             </div>
 
-            <div className="max-w-5xl mx-auto mt-20 sm:mt-24 px-1 sm:px-4">
+            {/* Bottom: Hero Copy + CTAs + Metrics */}
+            <div className="max-w-4xl mx-auto text-center mt-14 sm:mt-16">
+              <motion.div variants={fadeUp} custom={0} initial="hidden" animate="show">
+                <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#FF0000]/10 border border-[#FF0000]/25 text-[#FF5555] text-xs font-semibold tracking-wider">
+                  <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
+                  MIMO CODE ENGINE POWERED
+                </span>
+              </motion.div>
+              <motion.h1
+                variants={fadeUp} custom={1} initial="hidden" animate="show"
+                className="text-4xl sm:text-6xl xl:text-[64px] font-extrabold tracking-tight leading-[1.05] mt-6"
+              >
+                Build real software<br />
+                <span className="text-gradient-accent">with AI in the browser</span>
+              </motion.h1>
+              <motion.p
+                variants={fadeUp} custom={2} initial="hidden" animate="show"
+                className="text-base sm:text-lg text-[#8A8A94] max-w-2xl mx-auto mt-6 leading-relaxed"
+              >
+                MIMOX BUILDER AI is a next-generation development platform powered by the Mimo Code
+                engine. Create, edit, run in a real terminal, preview live, and export — all in one workspace.
+              </motion.p>
+              <motion.div
+                variants={fadeUp} custom={3} initial="hidden" animate="show"
+                className="flex flex-col sm:flex-row gap-3.5 justify-center mt-8"
+              >
+                <Link href="/register" className="btn btn-primary btn-lg px-8 py-4 inline-flex items-center justify-center gap-2 shadow-[0_12px_36px_-10px_rgba(255,0,0,0.6)]">
+                  Get Started Free <ArrowRight className="w-5 h-5" />
+                </Link>
+                <a
+                  href="/api/auth/google"
+                  className="btn btn-outline btn-lg px-8 py-4 inline-flex items-center justify-center gap-2.5 bg-[#141417]/70 hover:bg-[#141417]"
+                >
+                  <GoogleIcon className="w-5 h-5" /> Sign in with Google
+                </a>
+              </motion.div>
+              <motion.p variants={fadeUp} custom={4} initial="hidden" animate="show" className="text-xs text-[#5A5A62] mt-4">
+                Free to start · No credit card required · Instant cloud workspace
+              </motion.p>
+
+              <motion.div
+                variants={fadeUp} custom={5} initial="hidden" animate="show"
+                className="mt-12 grid grid-cols-3 gap-6 max-w-xl mx-auto border-t border-[#232328]/70 pt-8"
+              >
+                {[
+                  { value: "10k+", label: "Projects built" },
+                  { value: "99.9%", label: "Uptime guarantee" },
+                  { value: "<60s", label: "Idea to deploy" },
+                ].map((s) => (
+                  <div key={s.label}>
+                    <div className="text-2xl sm:text-3xl font-bold text-gradient">{s.value}</div>
+                    <div className="text-xs sm:text-sm text-[#8A8A94] mt-1">{s.label}</div>
+                  </div>
+                ))}
+              </motion.div>
+            </div>
+
+            <div className="max-w-5xl mx-auto mt-16 sm:mt-20 px-1 sm:px-4">
               <ShowcasePreview />
             </div>
           </div>
