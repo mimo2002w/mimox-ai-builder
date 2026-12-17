@@ -637,9 +637,24 @@ export async function spawnTerminalCommand(
         try { entry.shellProc.kill(); } catch {}
         entry.shellProc = null;
       }
+      const safeEnv: NodeJS.ProcessEnv = { ...process.env };
+      for (const secretKey of [
+        "PORT",
+        "DATABASE_URL",
+        "REDIS_URL",
+        "JWT_SECRET",
+        "NEXTAUTH_SECRET",
+        "GOOGLE_CLIENT_SECRET",
+        "KILO_API_KEY",
+        "KILO_CODE_API_KEY",
+        "STORAGE_SECRET_KEY",
+        "SMTP_PASS",
+      ]) {
+        delete safeEnv[secretKey];
+      }
       const shellProc = spawn(shell.bin, [], {
         cwd: entry.trackedCwd || dir,
-        env: { ...process.env, MIMOX_TERMINAL: "local", COLUMNS: String(entry.cols), LINES: String(entry.rows), NODE_ENV: process.env.NODE_ENV },
+        env: { ...safeEnv, MIMOX_TERMINAL: "local", COLUMNS: String(entry.cols), LINES: String(entry.rows), NODE_ENV: "development" },
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
