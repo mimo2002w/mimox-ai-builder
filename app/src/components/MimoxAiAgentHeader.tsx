@@ -51,7 +51,7 @@ export default function MimoxAiAgentHeader({
           <p className="flex items-center gap-1 truncate text-[10px] text-[#8A8A94]">
             <Zap className="h-2.5 w-2.5 shrink-0 text-[#E8000D]" aria-hidden="true" />
             <span className="truncate">
-              Powered by <span className="font-semibold text-[#C9C9D1]">Kilo Code Engine</span>
+              Powered by <span className="font-semibold text-[#C9C9D1]">Mimo Code Engine</span>
             </span>
           </p>
         </div>

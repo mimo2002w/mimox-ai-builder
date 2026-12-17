@@ -30,7 +30,7 @@ const TEMPLATES = [
   {
     id: "ai-app",
     name: "AI-Powered App",
-    description: "Pre-configured for Kilo Code integration.",
+    description: "Pre-configured for Mimo Code integration.",
     icon: <Cpu className="w-5 h-5" />,
     color: "#FF0000",
   },

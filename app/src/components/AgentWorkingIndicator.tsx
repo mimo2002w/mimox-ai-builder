@@ -26,7 +26,7 @@ export default function AgentWorkingIndicator({ label }: AgentWorkingIndicatorPr
           <MimoxWorkingBars />
         </p>
         <p className="mt-0.5 truncate text-[10.5px] text-[#62626B]" title={label}>
-          {label || "Running with Kilo Code Engine"}
+          {label || "Running with Mimo Code Engine"}
         </p>
       </div>
     </div>

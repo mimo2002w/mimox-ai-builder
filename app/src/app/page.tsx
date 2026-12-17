@@ -5,7 +5,6 @@ import { motion } from "framer-motion";
 import PublicNavbar from "@/components/PublicNavbar";
 import Logo from "@/components/Logo";
 import GoogleIcon from "@/components/GoogleIcon";
-import { startGoogleSignIn } from "@/lib/auth-client";
 import {
   ArrowRight,
   Monitor,
@@ -58,7 +57,7 @@ const features = [
   {
     icon: Code2,
     title: "AI-Powered Code Generation",
-    desc: "Describe your project in natural language and let the Kilo Code engine generate production-ready code instantly.",
+    desc: "Describe your project in natural language and let the Mimo Code engine generate production-ready code instantly.",
   },
   {
     icon: Terminal,
@@ -98,7 +97,7 @@ const capabilities = [
 
 const steps = [
   { step: "01", title: "Create Project", desc: "Start from scratch or pick a template in seconds.", icon: Rocket },
-  { step: "02", title: "Describe with AI", desc: "Tell the Kilo Code engine what to build in natural language.", icon: Code2 },
+  { step: "02", title: "Describe with AI", desc: "Tell the Mimo Code engine what to build in natural language.", icon: Code2 },
   { step: "03", title: "Build & Run", desc: "Edit code, run terminal commands, and preview live.", icon: Terminal },
   { step: "04", title: "Deploy", desc: "One-click deployment to production when you're ready.", icon: Monitor },
 ];
@@ -132,7 +131,7 @@ const techStack = [
   { name: "React 19", icon: Cpu },
   { name: "TypeScript", icon: ClipboardList },
   { name: "Tailwind CSS v4", icon: Globe },
-  { name: "Kilo Code", icon: Code2 },
+  { name: "Mimo Code", icon: Code2 },
   { name: "PostgreSQL", icon: Database },
 ];
 
@@ -258,65 +257,104 @@ export default function Home() {
 
       <main className="relative">
         {/* ---------- Hero ---------- */}
-        <section id="hero" className="relative pt-36 sm:pt-44 pb-20 px-4 sm:px-8">
-          <div className="max-w-5xl mx-auto text-center">
-            <motion.div variants={fadeUp} custom={0} initial="hidden" animate="show">
-              <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#FF0000]/10 border border-[#FF0000]/25 text-[#FF5555] text-xs font-semibold tracking-wider">
-                <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
-                KILO CODE ENGINE POWERED
-              </span>
-            </motion.div>
-            <motion.h1
-              variants={fadeUp} custom={1} initial="hidden" animate="show"
-              className="text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] mt-8"
-            >
-              Build real software<br />
-              <span className="text-gradient-accent">with AI in the browser</span>
-            </motion.h1>
-            <motion.p
-              variants={fadeUp} custom={2} initial="hidden" animate="show"
-              className="text-lg md:text-xl text-[#8A8A94] max-w-2xl mx-auto mt-7 leading-relaxed"
-            >
-              MIMOX BUILDER AI is a professional development platform powered by the Kilo Code
-              engine. Create, edit, run, and deploy websites and applications — all in one place.
-            </motion.p>
-            <motion.div
-              variants={fadeUp} custom={3} initial="hidden" animate="show"
-              className="flex flex-col sm:flex-row gap-3.5 justify-center mt-10"
-            >
-              <Link href="/register" className="btn btn-primary btn-lg px-8 py-4 inline-flex items-center justify-center gap-2">
-                Get Started <ArrowRight className="w-5 h-5" />
-              </Link>
-              <button
-                onClick={startGoogleSignIn}
-                className="btn btn-outline btn-lg px-8 py-4 inline-flex items-center justify-center gap-2.5 bg-[#141417]/60"
+        <section id="hero" className="relative pt-32 sm:pt-40 pb-20 px-4 sm:px-8">
+          <div className="max-w-6xl mx-auto">
+            <div className="grid lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+              {/* Left: Copy + Actions */}
+              <div className="lg:col-span-7 text-center lg:text-left">
+                <motion.div variants={fadeUp} custom={0} initial="hidden" animate="show">
+                  <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#FF0000]/10 border border-[#FF0000]/25 text-[#FF5555] text-xs font-semibold tracking-wider">
+                    <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
+                    MIMO CODE ENGINE POWERED
+                  </span>
+                </motion.div>
+                <motion.h1
+                  variants={fadeUp} custom={1} initial="hidden" animate="show"
+                  className="text-4xl sm:text-6xl xl:text-[64px] font-extrabold tracking-tight leading-[1.05] mt-7"
+                >
+                  Build real software<br />
+                  <span className="text-gradient-accent">with AI in the browser</span>
+                </motion.h1>
+                <motion.p
+                  variants={fadeUp} custom={2} initial="hidden" animate="show"
+                  className="text-base sm:text-lg text-[#8A8A94] max-w-xl mx-auto lg:mx-0 mt-6 leading-relaxed"
+                >
+                  MIMOX BUILDER AI is a next-generation development platform powered by the Mimo Code
+                  engine. Create, edit, run in a real terminal, preview live, and export — all in one workspace.
+                </motion.p>
+                <motion.div
+                  variants={fadeUp} custom={3} initial="hidden" animate="show"
+                  className="flex flex-col sm:flex-row gap-3.5 justify-center lg:justify-start mt-9"
+                >
+                  <Link href="/register" className="btn btn-primary btn-lg px-8 py-4 inline-flex items-center justify-center gap-2 shadow-[0_12px_36px_-10px_rgba(255,0,0,0.6)]">
+                    Get Started Free <ArrowRight className="w-5 h-5" />
+                  </Link>
+                  <a
+                    href="/api/auth/google"
+                    className="btn btn-outline btn-lg px-8 py-4 inline-flex items-center justify-center gap-2.5 bg-[#141417]/70 hover:bg-[#141417]"
+                  >
+                    <GoogleIcon className="w-5 h-5" /> Sign in with Google
+                  </a>
+                </motion.div>
+                <motion.p variants={fadeUp} custom={4} initial="hidden" animate="show" className="text-xs text-[#5A5A62] mt-4">
+                  Free to start · No credit card required · Instant cloud workspace
+                </motion.p>
+
+                <motion.div
+                  variants={fadeUp} custom={5} initial="hidden" animate="show"
+                  className="mt-12 grid grid-cols-3 gap-6 max-w-lg mx-auto lg:mx-0 border-t border-[#232328]/70 pt-8"
+                >
+                  {[
+                    { value: "10k+", label: "Projects built" },
+                    { value: "99.9%", label: "Uptime guarantee" },
+                    { value: "<60s", label: "Idea to deploy" },
+                  ].map((s) => (
+                    <div key={s.label}>
+                      <div className="text-2xl sm:text-3xl font-bold text-gradient">{s.value}</div>
+                      <div className="text-xs sm:text-sm text-[#8A8A94] mt-1">{s.label}</div>
+                    </div>
+                  ))}
+                </motion.div>
+              </div>
+
+              {/* Right: Framed Hero Portrait */}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 24 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.75, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:col-span-5 relative max-w-md mx-auto w-full"
               >
-                <GoogleIcon className="w-5 h-5" /> Sign in with Google
-              </button>
-            </motion.div>
-            <motion.p variants={fadeUp} custom={4} initial="hidden" animate="show" className="text-xs text-[#5A5A62] mt-5">
-              Free to start · No credit card required · Secure Google sign-in
-            </motion.p>
-
-            <motion.div
-              variants={fadeUp} custom={5} initial="hidden" animate="show"
-              className="mt-16 grid grid-cols-3 gap-6 max-w-2xl mx-auto border-t border-[#232328]/70 pt-10"
-            >
-              {[
-                { value: "10k+", label: "Projects built" },
-                { value: "99.9%", label: "Uptime guarantee" },
-                { value: "<60s", label: "Idea to deploy" },
-              ].map((s) => (
-                <div key={s.label}>
-                  <div className="text-2xl sm:text-3xl font-bold text-gradient">{s.value}</div>
-                  <div className="text-xs sm:text-sm text-[#8A8A94] mt-1">{s.label}</div>
+                <div className="absolute -inset-4 rounded-[28px] bg-[radial-gradient(ellipse_at_center,rgba(255,0,0,0.22),transparent_70%)] blur-2xl pointer-events-none" aria-hidden="true" />
+                <div className="relative rounded-[24px] border border-[#232328] bg-[#141417]/80 p-2.5 shadow-[0_32px_90px_-25px_rgba(0,0,0,0.9),0_0_50px_-20px_rgba(255,0,0,0.25)]">
+                  <div className="relative overflow-hidden rounded-[18px] aspect-[4/5] bg-[#0B0B0D]">
+                    <img
+                      src="/founder-hero.jpg"
+                      alt="MIMOX BUILDER AI — Mimo Code Engine"
+                      className="h-full w-full object-cover object-top"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B0D] via-[#0B0B0D]/20 to-transparent" />
+                    <div className="absolute bottom-3.5 inset-x-3.5 glass rounded-xl p-3.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 shrink-0 rounded-lg bg-[#FF0000]/15 border border-[#FF0000]/30 flex items-center justify-center">
+                          <Sparkles className="w-4 h-4 text-[#FF0000]" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-white truncate">Mimo Code Engine</p>
+                          <p className="text-[11px] text-[#8A8A94] truncate">AI Architect · Live Workspace</p>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#00FF88]/25 bg-[#00FF88]/10 px-2.5 py-1 text-[10px] font-semibold text-[#00FF88]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#00FF88] animate-pulse" /> Online
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              ))}
-            </motion.div>
-          </div>
+              </motion.div>
+            </div>
 
-          <div className="max-w-5xl mx-auto mt-20 sm:mt-24 px-1 sm:px-4">
-            <ShowcasePreview />
+            <div className="max-w-5xl mx-auto mt-20 sm:mt-24 px-1 sm:px-4">
+              <ShowcasePreview />
+            </div>
           </div>
         </section>
 
@@ -332,7 +370,7 @@ export default function Home() {
               {techStack.map((tech, i) => (
                 <Reveal key={tech.name} index={i}>
                   <span className="inline-flex items-center gap-2.5 text-sm font-medium text-[#8A8A94] hover:text-white transition-colors">
-                    <tech.icon className={`w-4.5 h-4.5 w-5 h-5 ${tech.name === "Kilo Code" ? "text-[#FF0000]" : "text-[#5A5A62]"}`} />
+                    <tech.icon className={`w-4.5 h-4.5 w-5 h-5 ${tech.name === "Mimo Code" ? "text-[#FF0000]" : "text-[#5A5A62]"}`} />
                     {tech.name}
                   </span>
                 </Reveal>
@@ -540,19 +578,19 @@ export default function Home() {
                     Ready to <span className="text-gradient-accent">build?</span>
                   </h2>
                   <p className="text-lg text-[#8A8A94] mb-10 max-w-xl mx-auto leading-relaxed">
-                    Join developers building with MIMOX BUILDER AI and the Kilo Code engine.
+                    Join developers building with MIMOX BUILDER AI and the Mimo Code engine.
                     Sign in with Google and ship your first project today.
                   </p>
                   <div className="flex flex-col sm:flex-row gap-3.5 justify-center">
                     <Link href="/register" className="btn btn-primary btn-lg px-9 py-4 inline-flex items-center justify-center gap-2">
                       Get Started Free <ArrowRight className="w-5 h-5" />
                     </Link>
-                    <button
-                      onClick={startGoogleSignIn}
+                    <a
+                      href="/api/auth/google"
                       className="btn btn-outline btn-lg px-9 py-4 inline-flex items-center justify-center gap-2.5 bg-[#141417]/60"
                     >
                       <GoogleIcon className="w-5 h-5" /> Sign in with Google
-                    </button>
+                    </a>
                   </div>
                 </div>
               </div>
@@ -595,7 +633,7 @@ export default function Home() {
               <ul className="space-y-3 text-sm text-[#8A8A94]">
                 <li><Link href="/register" className="hover:text-white transition-colors">Get Started</Link></li>
                 <li><Link href="/login" className="hover:text-white transition-colors">Sign In</Link></li>
-                <li><button onClick={startGoogleSignIn} className="hover:text-white transition-colors">Google Sign-In</button></li>
+                <li><a href="/api/auth/google" className="hover:text-white transition-colors">Google Sign-In</a></li>
                 <li><Link href="/dashboard" className="hover:text-white transition-colors">Dashboard</Link></li>
               </ul>
             </nav>
@@ -610,7 +648,7 @@ export default function Home() {
           </div>
           <div className="border-t border-[#232328]/60 pt-7 flex flex-col sm:flex-row items-center justify-between gap-3">
             <p className="text-xs text-[#5A5A62]">© {new Date().getFullYear()} MIMOX BUILDER AI. All rights reserved.</p>
-            <p className="text-xs text-[#5A5A62] font-mono">Powered by the Kilo Code engine</p>
+            <p className="text-xs text-[#5A5A62] font-mono">Powered by the Mimo Code engine</p>
           </div>
         </div>
       </footer>

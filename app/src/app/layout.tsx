@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "MIMOX BUILDER AI — Premium AI Development Platform",
-  description: "Build, edit, run and test real software in your browser with the Kilo Code engine.",
+  description: "Build, edit, run and test real software in your browser with the Mimo Code engine.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
