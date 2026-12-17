@@ -329,7 +329,10 @@ async function gatewayChat(models: string[], messages: any[], externalSignal?: A
       lastError = `${model}: ${e instanceof Error ? e.message : "request failed"}`;
     }
   }
-  throw new AgentUnavailableError(`Kilo Gateway request failed (${lastError || "no model available"}). Set KILO_API_KEY or MIMOX_AGENT_MODEL.`);
+  if (/429|rate|limit|quota|credit|exceeded/i.test(lastError)) {
+    throw new AgentUnavailableError("Mimo Code وصل للحد المسموح حالياً. يرجى المحاولة بعد قليل.");
+  }
+  throw new AgentUnavailableError("Mimo Code غير متاح مؤقتاً أو وصل للحد المسموح. يرجى المحاولة مرة أخرى بعد قليل.");
 }
 
 // ---------------------------------------------------------------------------
