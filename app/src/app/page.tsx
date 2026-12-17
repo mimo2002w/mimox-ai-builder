@@ -335,30 +335,65 @@ function HeroLiveCoding() {
         </span>
       </div>
 
-      {/* Agent prompt bar */}
-      <div className="border-b border-[#232328]/70 bg-[#141417]/40 px-4 py-2.5 flex items-center gap-2.5">
-        <Logo size={20} variant="mark" />
+      {/* Agent prompt bar with MIMOX Agent Logo */}
+      <div className="border-b border-[#232328]/70 bg-[#141417]/50 px-4 py-2.5 flex items-center gap-2.5">
+        <Logo size={24} variant="mark" />
         <p className="text-xs text-[#C9C9D1] truncate flex-1">
-          <span className="text-[#FF5555] font-semibold">Mimo Code:</span> {scene.prompt}
+          <span className="text-[#FF5555] font-semibold">Mimo Code Agent:</span> {scene.prompt}
         </p>
         <span className="hidden sm:inline text-[10px] font-mono text-[#5A5A62] shrink-0">{scene.lang}</span>
       </div>
 
-      {/* Live typing code area */}
-      <div className="flex-1 p-4 sm:p-5 font-mono text-[12px] sm:text-[13px] leading-[1.7] bg-[#0B0B0D] min-h-[210px] overflow-hidden">
-        {typedLines.map((line, i) => (
-          <div key={i} className="flex items-start gap-3">
-            <span className="w-5 shrink-0 select-none text-right text-[#3F3F47] text-[11px] pt-px">
-              {i + 1}
-            </span>
-            <span className="text-[#EDEDF2] whitespace-pre-wrap break-all">
-              {line}
-              {i === typedLines.length - 1 && (
-                <span className="inline-block w-[2px] h-[14px] bg-[#FF0000] align-middle ml-0.5 animate-pulse" />
-              )}
-            </span>
-          </div>
-        ))}
+      {/* Live typing code area + Mini Live Preview when synced */}
+      <div className="flex-1 grid sm:grid-cols-12 bg-[#0B0B0D] min-h-[220px] overflow-hidden">
+        <div className={`${isDone ? "sm:col-span-7 border-b sm:border-b-0 sm:border-r border-[#232328]" : "sm:col-span-12"} p-4 sm:p-5 font-mono text-[12px] sm:text-[12.5px] leading-[1.7] overflow-hidden transition-all`}>
+          {typedLines.map((line, i) => (
+            <div key={i} className="flex items-start gap-3">
+              <span className="w-5 shrink-0 select-none text-right text-[#3F3F47] text-[11px] pt-px">
+                {i + 1}
+              </span>
+              <span className="text-[#EDEDF2] whitespace-pre-wrap break-all">
+                {line}
+                {i === typedLines.length - 1 && (
+                  <span className="inline-block w-[2px] h-[14px] bg-[#FF0000] align-middle ml-0.5 animate-pulse" />
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {isDone && (
+          <motion.div
+            initial={{ opacity: 0, x: 16 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            className="sm:col-span-5 bg-[#101014] p-3.5 flex flex-col justify-between"
+          >
+            <div className="flex items-center justify-between border-b border-[#232328] pb-2">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8A8A94]">
+                <Monitor className="w-3 h-3 text-[#FF0000]" /> Live Preview
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] text-[#00FF88] font-mono">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00FF88] animate-pulse" /> 200 OK
+              </span>
+            </div>
+            <div className="my-auto py-3 text-center">
+              <div className="inline-flex items-center justify-center mb-2">
+                <Logo size={28} variant="mark" />
+              </div>
+              <p className="text-xs font-bold text-white">MIMOX BUILDER AI</p>
+              <p className="text-[10.5px] text-[#8A8A94] mt-1">
+                {sceneIdx === 0 ? "Express API Running :3000" : "Responsive UI Rendered"}
+              </p>
+              <span className="mt-2.5 inline-flex items-center gap-1 rounded-md bg-[#FF0000] px-2.5 py-1 text-[10px] font-semibold text-white">
+                <Play className="w-2.5 h-2.5" /> Open App
+              </span>
+            </div>
+            <div className="text-[10px] font-mono text-[#5A5A62] text-center truncate">
+              mimox-preview.app
+            </div>
+          </motion.div>
+        )}
       </div>
 
       {/* Live terminal / status footer */}

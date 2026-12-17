@@ -4,6 +4,11 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "MIMOX BUILDER AI — Premium AI Development Platform",
   description: "Build, edit, run and test real software in your browser with the Mimo Code engine.",
+  icons: {
+    icon: "/mimox-logo.jpg",
+    shortcut: "/mimox-logo.jpg",
+    apple: "/mimox-logo.jpg",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
