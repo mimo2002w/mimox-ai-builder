@@ -26,11 +26,11 @@ const envSchema = z.object({
   NEXTAUTH_URL: z.string().url("NEXTAUTH_URL must be a valid URL"),
 });
 
-function isKnownInsecure(value: string): boolean {
+function isKnownInsecure(value) {
   return KNOWN_INSECURE_DEFAULTS.has(value) || value.length < 16;
 }
 
-function fatal(msg: string) {
+function fatal(msg) {
   console.error(JSON.stringify({ ts: new Date().toISOString(), level: "fatal", event: "boot_failed", service: "mimox", error: msg }));
   process.exit(1);
 }
